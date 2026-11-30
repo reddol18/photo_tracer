@@ -73,9 +73,9 @@ class Search(private val ctx: Context) {
         SceneWords.Lexicon.parse(lines, FloatArray(b.remaining() / 4) { b.getFloat() })
     } catch (e: java.io.IOException) { SceneWords.Lexicon.EMPTY }.also { lexicon = it }
 
-    /** 장면 검색어 벡터: 사전 낱말이 있으면 영어 뜻을 섞고(#23), 흔한 방향은 사람 낱말이 있을 때만 뺀다(#24, score의 sub) */
+    /** 장면 검색어 벡터: 사전 낱말이 있으면 영어 뜻을 섞고(#23), 흔한 방향은 사람·사람 닮은 사물 낱말이 있을 때만 뺀다(#24·#25, score의 sub) */
     private fun sceneQuery(text: String, q: FloatArray): Pair<FloatArray, Boolean> =
-        if (legacy) q to true else lexicon().mix(text, q) to SceneWords.hasPerson(text)
+        if (legacy) q to true else lexicon().mix(text, q) to SceneWords.subtracts(text)
 
     /** 개발용(debugAB): true면 바꾸기 전 동작 — 사전 섞기 없음, 흔한 방향 빼기는 늘. 평소에는 false(지금 동작) */
     private var legacy = false

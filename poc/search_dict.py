@@ -1,7 +1,8 @@
-"""검색어 낱말 규칙(#23·#24) — 앱 SceneWords.kt와 같은 규칙. 둘을 함께 고친다.
+"""검색어 낱말 규칙(#23·#24·#25) — 앱 SceneWords.kt와 같은 규칙. 둘을 함께 고친다.
 
 - 한영 사전(search_dict.tsv): 검색어 낱말(공백 단위)에서 조사·'하는' 따위를 떼어 사전 꼴과 맞춘다.
-- 사람 낱말: 이 낱말이 든 검색어에만 흔한 장면 방향을 뺀다.
+- 흔한 장면 방향 빼기(subtracts): 사람 낱말(#24)이나 사람과 닮은 사물 낱말(DOLLISH, #25 — 인형·마네킹…)이
+  든 검색어에만 뺀다. 인형 사진은 아이 사진과 닮아 빼지 않으면 아이 사진에 밀린다(인형 첫 정답 33위 → 1위).
 """
 from pathlib import Path
 
@@ -17,6 +18,9 @@ SUFFIX = sorted(set(JOSA + HA), key=len, reverse=True)
 # 사람 낱말(조사가 붙어도 된다). 흔한 장면 방향(GENERIC: 아이·가족 사진 문구)과 겹치는 말
 PERSON = {"아이", "아이들", "애들", "아기", "애기", "아가", "꼬마", "어린이", "유아", "남자아이", "여자아이", "남자애", "여자애",
           "사람", "사람들", "모습", "가족", "친구", "친구들", "엄마", "아빠", "딸", "아들", "동생", "언니", "누나", "오빠", "형"}
+
+# 사람과 닮은 사물 낱말(#25). 사람 낱말처럼 흔한 장면 방향을 뺀다
+DOLLISH = {"인형", "곰인형", "마네킹", "피규어"}
 
 
 def forms(word: str) -> list[str]:
@@ -61,3 +65,8 @@ class Lexicon:
 
 def has_person(query: str) -> bool:
     return any(f in PERSON for w in query.split() for f in forms(w))
+
+
+def subtracts(query: str) -> bool:
+    """흔한 장면 방향을 뺄 검색어인지: 사람 낱말 또는 사람과 닮은 사물 낱말(조사·'들'이 붙어도)"""
+    return any(f in PERSON or f in DOLLISH for w in query.split() for f in forms(w))

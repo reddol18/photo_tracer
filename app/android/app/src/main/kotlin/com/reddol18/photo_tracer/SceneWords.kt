@@ -7,6 +7,7 @@ package com.reddol18.photo_tracer
  *   한국어 검색어 벡터에 그 낱말의 영어 뜻 벡터(PC에서 미리 계산)를 MIX 비율로 섞는다. 검색할 때 텍스트 모델을 더 돌리지 않는다.
  *   캐릭터·장소·고유한 말은 사전에 없다(한국어가 낫다 — 뽀로로 2위 → 영어 127위).
  * 흔한 장면 방향 빼기(#24): 사람 낱말(아이·아기·사람·모습…)이 든 검색어에만 뺀다. "바다"처럼 사물·장소 낱말만 있으면 그대로.
+ * 사람과 닮은 사물(#25, DOLLISH: 인형·곰인형·마네킹·피규어)도 뺀다 — 인형 첫 정답 33위 → 1위, 다른 묶음 MRR 그대로.
  * PC 평가(poc/query_kind_eval.py --dict, 검색어 52개, 묶음 MRR 지금 → 이 설정):
  *   캐릭터·옷·소품 0.65→0.85, 동작 0.44→0.60, 시설물 0.36→0.52, 장소 0.66→0.75. 비율 0.5 이상은 동작이 떨어졌다(0.39).
  * 낱말은 공백 단위이고, 끝의 조사·'하는' 따위를 하나 떼고(복수 '들'까지) 맞춘다: "카트에" → 카트, "산책하는" → 산책, "인형들과" → 인형.
@@ -35,8 +36,14 @@ object SceneWords {
 
     private fun words(query: String) = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
 
-    /** 사람 낱말이 든 검색어인지(조사가 붙어도) — 흔한 장면 방향을 뺄지 */
+    /** 사람과 닮은 사물 낱말(#25): 사람 낱말처럼 흔한 장면 방향을 뺀다 */
+    val DOLLISH = setOf("인형", "곰인형", "마네킹", "피규어")
+
+    /** 사람 낱말이 든 검색어인지(조사가 붙어도) */
     fun hasPerson(query: String) = words(query).any { w -> forms(w).any { it in PERSON } }
+
+    /** 흔한 장면 방향을 뺄 검색어인지: 사람 낱말 또는 사람과 닮은 사물 낱말(조사·'들'이 붙어도) */
+    fun subtracts(query: String) = words(query).any { w -> forms(w).any { it in PERSON || it in DOLLISH } }
 
     /** 한영 사전. entries[k]: k번째 낱말의 한국어 꼴들, vecs[k]: 그 영어 뜻 벡터(정규화) */
     class Lexicon(entries: List<List<String>>, val vecs: List<FloatArray>) {

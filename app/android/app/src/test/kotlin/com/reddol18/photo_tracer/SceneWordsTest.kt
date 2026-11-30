@@ -59,6 +59,12 @@ class SceneWordsTest {
         assertFalse(SceneWords.hasPerson(""))
     }
 
+    @Test fun 흔한_방향_빼기_여부() { // #25: 사람과 닮은 사물도 뺀다
+        for (q in listOf("인형", "인형들과", "곰인형", "마네킹", "아이")) assertTrue(q, SceneWords.subtracts(q))
+        for (q in listOf("바다", "카트")) assertFalse(q, SceneWords.subtracts(q))
+        assertFalse(SceneWords.hasPerson("인형")) // 사람 낱말 판정은 그대로
+    }
+
     @Test fun 사전_낱말이_없으면_검색어_벡터_그대로() {
         val q = v(0.2f, 0.3f, 0.9f)
         assertSame(q, lex.mix("바다", q))

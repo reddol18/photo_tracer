@@ -213,6 +213,64 @@ def dict_eval(enc, ko, G, rel, Qt, c, scores) -> None:
             f"{ko[k]} {base[k, 2]:.0f}→{out[key][k, 2]:.0f}" for k in range(len(ko)) if base[k, 2] != out[key][k, 2]))
 
 
+from search_dict import DOLLISH  # 사람과 닮은 사물(#25)
+
+
+def doll_eval(enc, ko, G, rel, Qt, c, scores) -> None:
+    """#25 '인형'이 아이 사진에 밀림: 지금 앱(사전 0.3 + 빼기 사람만)에서 사람과 닮은 사물 낱말 처리 후보 비교.
+    후보 1 이런 낱말도 빼기를 켠다 / 2 영어 섞기에서 뺀다 또는 덜 닮은 영어 / 3 '아이' 방향을 b만큼 더 뺀다."""
+    from search_dict import Lexicon, forms, has_person
+    lex = Lexicon()
+    hits = [lex.match(q) for q in ko]
+    person = np.array([has_person(q) for q in ko])
+    dollish = np.array([any(f in DOLLISH for w in q.split() for f in forms(w)) for q in ko])
+    print(f"\n### #25 사람과 닮은 사물 낱말: 해당 검색어 {[ko[k] for k in np.where(dollish)[0]]}")
+    kid = norm(enc.templated(["아이"])[0])
+    ENS = {}
+
+    def en_vec(text: str) -> np.ndarray:
+        if text not in ENS:
+            ENS[text] = norm(enc([text])[0])
+        return ENS[text]
+
+    def build(sub_doll=False, mix_doll="사전", kid_b=0.0, a=0.3) -> np.ndarray:
+        Q = Qt.copy()
+        for k, hs in enumerate(hits):
+            if not hs:
+                continue
+            if dollish[k] and mix_doll == "안 섞음":
+                continue
+            if dollish[k] and mix_doll not in ("사전",):
+                e = en_vec(mix_doll)
+            else:
+                e = norm(sum(en_vec(lex.rows[h][2]) for h in hs))
+            Q[k] = norm((1 - a) * Qt[k] + a * e)
+        on = person | (dollish if sub_doll else False)
+        Q[on] = norm(Q[on] - np.outer(Q[on] @ c, c))
+        if kid_b:
+            d = np.where(dollish)[0]
+            Q[d] = norm(Q[d] - kid_b * np.outer(Q[d] @ kid, kid))
+        return Q
+
+    variants = {"지금 앱": {}, "바꾸기 전(사전 없음·늘 빼기)": None}
+    for s in (False, True):
+        for m in ("사전", "안 섞음", "stuffed toy", "plush toy", "a toy doll", "toy doll"):
+            variants[f"빼기 {'켬' if s else '끔'} · 영어 {m}"] = dict(sub_doll=s, mix_doll=m)
+    for b in (0.5, 1.0, 1.5):
+        for s in (False, True):
+            variants[f"아이 방향 b={b} · 빼기 {'켬' if s else '끔'}"] = dict(kid_b=b, sub_doll=s)
+            variants[f"아이 방향 b={b} · 빼기 {'켬' if s else '끔'} · 안 섞음"] = dict(kid_b=b, sub_doll=s, mix_doll="안 섞음")
+    groups = list(GROUPS)
+    print("| 방식 | " + " | ".join(f"{g[0]} MRR" for g in groups) + " | " +
+          " | ".join(f"{ko[k]} 첫 정답" for k in np.where(dollish)[0]) + " |")
+    print("|---|" + "---:|" * (len(groups) + int(dollish.sum())))
+    for name, kw in variants.items():
+        Q = norm(Qt - np.outer(Qt @ c, c)) if kw is None else build(**kw)
+        M = metrics(scores(Q), rel)
+        print(f"| {name} | " + " | ".join(f"{M[G == g, 3].mean():.3f}" for g in groups) + " | " +
+              " | ".join(f"{M[k, 2]:.0f}" for k in np.where(dollish)[0]) + " |")
+
+
 def main() -> None:
     events, _, shot = final_events(Path(sys.argv[1]), verbose=False)
     truth = {e["key"]: e["text"] for e in json.loads((EVAL / "describe_truth.json").read_text(encoding="utf-8"))["events"]}
@@ -269,6 +327,9 @@ def main() -> None:
     app = seg_scores(deq(Qt), Pb, reps)
     if "--dict" in sys.argv:  # 개선 1·2(#23·#24)만 빠르게
         dict_eval(enc, ko, G, rel, Qt, c, lambda Q: seg_scores(Q, Pb, reps))
+        return
+    if "--doll" in sys.argv:  # #25 사람과 닮은 사물 낱말
+        doll_eval(enc, ko, G, rel, Qt, c, lambda Q: seg_scores(Q, Pb, reps))
         return
     res = table("1. 묶음별 결과 (앱 방식)", {"앱": app})
     base = np.array([len(r) / nseg for r in rel])
