@@ -282,10 +282,32 @@ Map<String, Object?> momentKey(Object? id, Object? photo, Object? start, Object?
 /// 구간 판 번호(#31): 스캔이 순간(구간)을 다시 만들어 바뀌면 Status가 올린다. 홈 순간·순간 사진 목록이 다시 읽는다
 final segmentsVersion = ValueNotifier<int>(0);
 
+/// 합친 인물의 대응(#34): 옛 id → 남은 id. Kotlin Who.merge는 ids의 첫 인물로 모으고 나머지를 지운다.
+/// changePeople('whoMerge')가 성공하면 채운다. 검색에서 고른 인물을 남은 인물로 바꿀 때 쓴다(앱을 끄면 비워진다)
+final mergedPeople = <int, int>{};
+
+/// 합쳐진 인물이면 남은 인물 id로(여러 번 합쳤으면 끝까지 따라간다), 아니면 그대로
+int mergedId(int id) {
+  var x = id;
+  for (var i = 0; i < 32; i++) {
+    final n = mergedPeople[x];
+    if (n == null || n == x) break;
+    x = n;
+  }
+  return x;
+}
+
 /// 인물을 바꾸는 채널 호출(who*). 끝나면 성공·실패와 상관없이 peopleVersion을 올린다(실패해도 일부는 바뀌었을 수 있다)
 Future<T?> changePeople<T>(String method, Map<String, Object?> args) async {
   try {
-    return await channel.invokeMethod<T>(method, args);
+    final r = await channel.invokeMethod<T>(method, args);
+    if (method == 'whoMerge') {
+      final ids = [for (final e in (args['ids'] as List? ?? const [])) (e as num).toInt()];
+      for (final o in ids.skip(1)) {
+        if (o != ids.first) mergedPeople[o] = ids.first;
+      }
+    }
+    return r;
   } finally {
     peopleVersion.value++;
   }

@@ -54,6 +54,13 @@ class Moments(ctx: Context) {
         private const val MINE = """(f.who = ?1 OR EXISTS (SELECT 1 FROM face_marks m WHERE m.face_id = f.id AND m.person = ?1 AND m.ok = 1))
             AND NOT EXISTS (SELECT 1 FROM face_marks m WHERE m.face_id = f.id AND m.person = ?1 AND m.ok = 0)"""
         const val COVERS = 3
+
+        /** years의 SQL(#38). scope "moments"면 구간에 든 사진만, 그 밖은 모든 사진 */
+        fun yearsSql(scope: String?): String {
+            val inMoments = if (scope == "moments") " AND segment IS NOT NULL" else ""
+            return """SELECT CAST(strftime('%Y', COALESCE(taken_at, received_at) / 1000, 'unixepoch', 'localtime') AS INTEGER) y, COUNT(*)
+                FROM photos WHERE COALESCE(taken_at, received_at) IS NOT NULL$inMoments GROUP BY y ORDER BY y DESC"""
+        }
     }
 
     /**
@@ -99,11 +106,15 @@ class Moments(ctx: Context) {
         }
     }
 
-    /** 사진이 있는 해와 그해 사진 수(#17 기간 시트), 최근 해부터. 날짜는 Span과 같은 기준(찍은 날, 없으면 받은 날), 폰의 시간대로 */
-    fun years(): List<Map<String, Any?>> {
+    /**
+     * 사진이 있는 해와 그해 사진 수(#17 기간 시트), 최근 해부터. 날짜는 Span과 같은 기준(찍은 날, 없으면 받은 날), 폰의 시간대로.
+     * scope(#38): "moments"면 구간(순간)에 든 사진만 — 홈 목록은 순간만 보이므로(파일 이름 날짜·날짜 없음·화면 캡처는 구간 밖).
+     *   기간을 건 홈 순간 카드의 장 수(listSql: 그 구간 사진 중 기간 안 날짜의 것)를 해마다 더한 것과 같다.
+     *   그 밖(null·"all")은 모든 사진 — 검색은 구간 밖 사진도 기간으로 찾는다(Search.periodItems).
+     */
+    fun years(scope: String? = null): List<Map<String, Any?>> {
         val out = ArrayList<Map<String, Any?>>()
-        db.readableDatabase.rawQuery("""SELECT CAST(strftime('%Y', COALESCE(taken_at, received_at) / 1000, 'unixepoch', 'localtime') AS INTEGER) y, COUNT(*)
-                FROM photos WHERE COALESCE(taken_at, received_at) IS NOT NULL GROUP BY y ORDER BY y DESC""", null).use {
+        db.readableDatabase.rawQuery(yearsSql(scope), null).use {
             while (it.moveToNext()) if (!it.isNull(0)) out.add(mapOf("year" to it.getInt(0), "n" to it.getInt(1)))
         }
         return out

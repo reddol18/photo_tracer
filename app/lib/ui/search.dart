@@ -21,6 +21,7 @@ class _SearchPageState extends State<SearchPage> {
   String? resWho; // 인물 검색이면 Kotlin의 인물 이름들
   bool resRecent = false;
   int resPhotos = 0; // 인물 검색의 인물 사진 수
+  List<int> owner = []; // 나이 기간의 주인(#38, Kotlin 'owner'): 인물 조건이 되므로 얼굴 줄에서도 고른 사람으로
   int checkSeq = 0; // 늦게 온 옛 확인 결과가 덮지 않게
   String? error;
   bool busy = false;
@@ -71,14 +72,104 @@ class _SearchPageState extends State<SearchPage> {
   late final segSettle = Debounced(recheck);
   int peopleSeq = 0; // 늦게 온 옛 목록이 덮지 않게
 
+  /// 인물이 바뀌면 이름·얼굴을 새로. 시트에서 나이로 고른 기간(#35)은 그 인물의 지금 생년·이름으로 다시 계산해
+  /// 기간이 바뀌면 다시 검색하고, 이름만 바뀌면 칩 글만, 인물이 지워졌거나 생년이 비면 기간을 푼다.
+  /// 고른 인물이 지워지거나 합쳐졌으면(#34) 칩을 빼거나 남은 인물로 바꾸고, 인물 검색 결과가 떠 있으면(#33)
+  /// 같은 검색을 조용히 다시 한다(옛 결과를 둔 채). 다시 검색은 이 모든 까닭을 모아 한 번만
   Future<void> onPeople() async {
+    if (busy) {
+      settle.call(); // 검색 중이면 그 결과(옛 인물 id가 들었을 수 있다)가 온 뒤에 다시
+      return;
+    }
     final s = ++peopleSeq;
     try {
       final p = await loadPeople();
-      if (mounted && s == peopleSeq) setState(() => people = {for (final e in p) e['id'] as int: e});
+      if (!mounted || s != peopleSeq) return;
+      final old = range;
+      var next = old;
+      if (old != null && old.byAge) {
+        try {
+          next = await refreshAgePick(old, p);
+        } catch (e) {
+          debugPrint('검색 나이 기간 다시 계산 실패: $e');
+        }
+        if (!mounted || s != peopleSeq) return;
+      }
+      if (busy) {
+        settle.call();
+        return;
+      }
+      final mine = identical(range, old); // 그사이 기간을 바꿨으면(새로 검색했으면) 그것을 둔다
+      final now = {for (final e in p) e['id'] as int: e};
+      // 인물 검색인지(#33): 인물 칩·인물 결과·나이 말. 장면만 찾은 결과는 인물이 바뀌어도 그대로
+      final personal = words.isNotEmpty || resWho != null || period?['age'] != null || picks.containsKey(agePick);
+      final fixed = mine ? fixPicks(now) : null;
+      setState(() {
+        people = now;
+        if (fixed != null && fixed.changed) words = fixed.words;
+        if (mine && old != null && next != null) {
+          range = next;
+          if (period?['sheet'] == true) period = rangeChip(next);
+        }
+      });
+      if (!mine) return;
+      if (fixed!.changed) query = fixed.query;
+      if (old != null && next == null) range = null; // 기간 풀기: 시기 칩 ✕와 같게
+      if (items == null) return;
+      final rangeChanged = old != null && (next == null || !next.sameRanges(old));
+      if (!rangeChanged && !fixed.changed && !personal) return;
+      if (tokens(query).every(filler.contains) && range == null) {
+        clear(); // 남은 검색어가 없으면 처음 화면
+      } else {
+        run(query, keepPicks: true, quiet: true);
+      }
     } catch (e) {
       debugPrint('검색 인물 목록 읽기 실패: $e');
     }
+  }
+
+  /// 고른 인물 정리(#34): 합친 인물은 남은 인물로, 지운 인물은 뺀다. picks는 여기서 고친다.
+  /// 칩의 인물이 다 없어지면 그 낱말을 검색어에서 빼고, 남은 한 사람의 이름·관계가 낱말과 다르면
+  /// 낱말을 그 이름으로 바꾼다(Kotlin은 검색어 낱말을 이름·관계로 맞추므로 옛 이름으로는 못 찾는다)
+  ({List<Map<String, dynamic>> words, String query, bool changed}) fixPicks(Map<int, Map<String, dynamic>> now) {
+    List<int> fix(List<int> l) => {for (final id in l) mergedId(id)}.where(now.containsKey).toList();
+    bool same(List<int> a, List<int> b) => a.length == b.length && a.toSet().containsAll(b);
+    var changed = false;
+    var toks = tokens(query);
+    final ws = <Map<String, dynamic>>[];
+    for (final w in words) {
+      final word = w['word'] as String;
+      final chosen = ints(w['chosen']);
+      final next = fix(chosen);
+      if (same(chosen, next)) {
+        ws.add(w);
+        continue;
+      }
+      changed = true;
+      picks.remove(word);
+      if (next.isEmpty) {
+        toks = toks.where((t) => !isWord(t, word)).toList(); // 칩째 빼기(#15 ✕와 같게)
+        continue;
+      }
+      var to = word;
+      final p = now[next.first]!;
+      final name = (p['name'] as String).replaceAll(' ', '');
+      final calls = {name, if (name.length == 3) name.substring(1), if (p['relation'] != null) (p['relation'] as String).replaceAll(' ', '')};
+      if (next.length == 1 && !calls.contains(word)) {
+        to = name;
+        toks = [for (final t in toks) isWord(t, word) ? '$to${t.substring(word.length)}' : t]; // 조사는 그대로
+      }
+      picks[to] = next;
+      ws.add({...w, 'word': to, 'chosen': next});
+    }
+    for (final k in picks.keys.toList()) {
+      // 칩에 없는 고름(나이 주인 '@나이' 등)도 같게
+      final l = picks[k]!, n = fix(l);
+      if (same(l, n)) continue;
+      changed = true;
+      n.isEmpty ? picks.remove(k) : picks[k] = n;
+    }
+    return (words: ws, query: toks.join(' '), changed: changed);
   }
 
   /// 개발용 확인 통로 — 출시 전 정리 대상: 새 검색으로(고른 인물·나이 주인은 비운다). 검색 중이면 끝난 뒤 한다
@@ -103,27 +194,42 @@ class _SearchPageState extends State<SearchPage> {
     await setPref('recent', recent.isEmpty ? null : recent.join('\n'));
   }
 
-  /// keepPicks: 결과 화면에서 고친 검색(인물 더하기·빼기, 고르기)이면 고른 인물과 시트 기간을 그대로 둔다. 새 검색어면 둘 다 푼다
-  Future<void> run(String q, {bool keepPicks = false}) async {
+  int runSeq = 0; // 늦게 온 옛 검색 결과가 덮지 않게(조용한 다시 검색과 사람이 한 검색이 겹칠 때)
+
+  /// keepPicks: 결과 화면에서 고친 검색(인물 더하기·빼기, 고르기)이면 고른 인물과 시트 기간을 그대로 둔다. 새 검색어면 둘 다 푼다.
+  /// quiet: 인물이 바뀌어 같은 검색을 다시(#33) — 도는 표시 없이 옛 결과를 둔 채 새 결과로 바꾼다(스크롤 그대로).
+  /// 최근 검색어에 넣지 않고, 실패하면 옛 결과를 그대로 둔다
+  Future<void> run(String q, {bool keepPicks = false, bool quiet = false}) async {
     q = q.trim();
     if (q.isEmpty && (range == null || !keepPicks)) return; // 검색어 없이는 시트 기간만으로(결과 화면에서 고친 검색)
     if (!keepPicks) {
       picks.clear();
       range = null;
     }
-    ctrl.text = q;
+    final s = ++runSeq;
+    if (!quiet || ctrl.text.trim() == query) ctrl.text = q; // 조용히 다시 할 때 사용자가 고치던 검색창은 건드리지 않는다
     query = q;
-    focus.unfocus();
-    setState(() { busy = true; error = null; });
-    if (q.isNotEmpty) remember(q);
+    if (!quiet) {
+      focus.unfocus();
+      setState(() { busy = true; error = null; });
+      if (q.isNotEmpty) remember(q);
+    }
     try {
-      final r = Map<String, dynamic>.from(await channel.invokeMethod('search', {'q': q, 'picks': picks, ...?range?.args}));
+      final r = Map<String, dynamic>.from(await channel.invokeMethod('search', {
+        'q': q,
+        'picks': picks,
+        ...?range?.args,
+        // 시트에서 나이로 고른 기간이면 그 주인의 사진만(#38, 검색어가 비어도)
+        if (range?.agePerson != null) 'agePerson': range!.agePerson,
+      }));
       final list = (r['items'] as List).map((e) => Map<String, dynamic>.from(e)).toList();
       final ws = ((r['words'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e)).toList();
       // 시기 칩은 하나: 시트 기간이 있으면 그것(Kotlin은 이때 'when'을 주지 않는다), 없으면 검색어에서 읽은 시기
       final when = range != null ? rangeChip(range!) : r['when'] == null ? null : Map<String, dynamic>.from(r['when'] as Map);
       if ((ws.isNotEmpty || when != null) && people.isEmpty) people = {for (final e in await loadPeople()) e['id'] as int: e};
+      if (!mounted || s != runSeq) return; // 그사이 새로 검색했으면 버린다
       setState(() {
+        error = null;
         words = ws;
         period = when;
         hint = r['hint'] == true;
@@ -132,11 +238,17 @@ class _SearchPageState extends State<SearchPage> {
         resWho = r['who'] as String?;
         resRecent = r['recent'] == true;
         resPhotos = (r['photos'] as num?)?.toInt() ?? 0;
+        owner = ints(r['owner'] ?? const []);
       });
     } catch (e) {
+      if (!mounted || s != runSeq) return;
+      if (quiet) {
+        debugPrint('검색 다시 하기 실패: $e'); // 옛 결과를 둔다
+        return;
+      }
       setState(() { error = '검색하지 못했어요. 잠시 뒤 다시 해 주세요.'; items = []; });
     } finally {
-      setState(() => busy = false);
+      if (mounted && s == runSeq && busy) setState(() => busy = false);
     }
   }
 
@@ -185,7 +297,8 @@ class _SearchPageState extends State<SearchPage> {
   void clear() {
     ctrl.clear();
     query = '';
-    setState(() { items = null; words = []; period = null; range = null; picks.clear(); });
+    runSeq++; // 떠 있던 검색(조용한 다시 검색 포함)의 답이 처음 화면을 덮지 않게
+    setState(() { items = null; words = []; owner = []; period = null; range = null; picks.clear(); busy = false; });
   }
 
   /// 시트 기간을 #16 시기 칩과 같은 모양의 정보로: words 없음(검색어에 낱말이 없다), text·range·who·age
@@ -200,7 +313,8 @@ class _SearchPageState extends State<SearchPage> {
         current: range,
         ageTab: p?['age'] != null,
         ageWho: p?['who'] as String?,
-        ageLabel: p?['sheet'] == true ? null : p?['age'] as String?);
+        ageLabel: p?['sheet'] == true ? null : p?['age'] as String?,
+        scope: 'all'); // 검색은 구간 밖 사진도 기간으로 찾으니 연도 카드도 모든 사진을 센다(#38)
     if (r == null || !mounted) return;
     if (r.pick == null) {
       dropPeriod();
@@ -256,10 +370,16 @@ class _SearchPageState extends State<SearchPage> {
     run(toks.join(' '), keepPicks: true);
   }
 
-  /// 결과 화면 얼굴 줄: 결과에 든 사람이면 빼고, 아니면 더한다
+  /// 결과 화면 얼굴 줄: 결과에 든 사람이면 빼고, 아니면 더한다. 낱말 없이 나이 주인으로만 든 사람(#38)이면 그 나이 기간을 푼다
   void toggle(int id) {
     final hits = [for (final w in words) if (ints(w['chosen']).contains(id)) w['word'] as String];
-    hits.isEmpty ? addPerson(id) : dropWords(hits);
+    if (hits.isNotEmpty) {
+      dropWords(hits);
+    } else if (owner.contains(id)) {
+      dropPeriod();
+    } else {
+      addPerson(id);
+    }
   }
 
   List<int> ints(dynamic l) => (l as List).map((e) => (e as num).toInt()).toList();
@@ -414,7 +534,7 @@ class _SearchPageState extends State<SearchPage> {
   /// 결과 화면 맨 위 얼굴 줄(#14): 결과에 든 사람은 테두리 + 체크. 누르면 더하기/빼기 후 바로 다시 검색
   Widget faceRow(BuildContext context, List<Map<String, dynamic>> ps) {
     final cs = Theme.of(context).colorScheme;
-    final on = {for (final w in words) ...ints(w['chosen'])};
+    final on = {for (final w in words) ...ints(w['chosen']), ...owner};
     return SizedBox(
       height: MediaQuery.textScalerOf(context).scale(16) + 56, // 글자 1배에 약 72dp
       child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [

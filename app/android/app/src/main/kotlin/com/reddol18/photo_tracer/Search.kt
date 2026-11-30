@@ -12,6 +12,22 @@ import java.nio.ByteOrder
 import java.time.LocalDate
 
 /**
+ * 나이 기간의 주인(#38): 나이 주인은 언제나 인물 조건도 된다. DB 없이 시험할 수 있게 순수한 부분만 따로 둔다.
+ * "30대"에 칩에서 딸을 고른 것(@나이)·생년 있는 인물이 딸 하나뿐인 것과 "딸 30대 때"가 같은 인물 조건이 된다.
+ */
+object AgeOwner {
+    /** 인물 조건 하나: 화면에 보일 이름(낱말), 그 조건으로 찾을 인물들(그중 누구든) */
+    data class Who(val name: String, val ids: Set<Long>)
+
+    /** 나이 말의 주인: 검색어 속 인물 → 칩에서 고른 인물(picks["@나이"]) → 생년이 있는 인물이 하나뿐이면 그 사람 */
+    fun pick(inQuery: Who?, picked: Who?, born: List<Who>): Who? = inQuery ?: picked ?: born.singleOrNull()
+
+    /** 검색어 속 인물 조건에 나이 주인을 더한다. 이미 같은 인물들의 조건이 있으면(검색어에 그 사람 낱말) 그대로 */
+    fun groups(words: List<Who>, owner: Who?): List<Who> =
+        if (owner == null || owner.ids.isEmpty() || words.any { it.ids == owner.ids }) words else words + owner
+}
+
+/**
  * 자연어 검색. 검색어 → 토크나이저 → 텍스트 모델 → 768차원 벡터, 사진 벡터와 코사인으로 순위를 매긴다.
  * 구간은 그 안에서 가장 닮은 사진의 점수로 겨루고(표지도 그 사진), 구간 밖 사진(찍은 날 모름·화면 캡처)은 한 장씩 겨룬다.
  *   실사 아닌 이미지는 맨 뒤로, 검색어는 문형 묶음으로(rank, templated 참고).
@@ -87,23 +103,33 @@ class Search(private val ctx: Context) {
      *   화면은 시트에서 고를 때 검색어 속 시기 말을 이미 지우므로 보통은 둘이 함께 오지 않는다.
      *   검색어가 비어도 된다(기간만 → 그 기간의 순간을 최근 순으로).
      */
-    fun search(query: String, picks: Map<String, List<Long>> = emptyMap(), today: LocalDate = LocalDate.now(), span: Span? = null): Map<String, Any?> {
+    /**
+     * agePerson(#38): 시트에서 나이로 고른 기간(span)의 주인. 나이 기간의 주인은 언제나 인물 조건도 된다 —
+     *   검색어 나이 말의 주인(whenOf: 검색어 속 인물·picks["@나이"]·생년 있는 인물 하나)과 같게, 그 사람의 사진만 찾는다.
+     *   검색어에 그 사람 낱말이 있는 것("딸 30대 때")과 같은 결과. 결과의 owner: 나이 주인 인물 id(화면 얼굴 줄)
+     */
+    fun search(query: String, picks: Map<String, List<Long>> = emptyMap(), today: LocalDate = LocalDate.now(), span: Span? = null,
+               agePerson: Long? = null): Map<String, Any?> {
         val t0 = System.nanoTime()
         val (words, rest0) = people(query, picks)
         // 시기 말(#16): 읽은 낱말은 장면 검색어에서 빼고, 기간으로 결과를 거른다
         val toks = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val hit = When.parse(toks, today, { i -> words.any { isWord(toks[i], it.word) } }, FILLER)
-        val (textPeriod, whenInfo) = if (span != null) null to null else hit?.let { whenOf(it, toks, words, picks) } ?: (null to null)
-        val period = span ?: textPeriod?.let { Span.of(it) }
+        val read = if (span != null) null else hit?.let { whenOf(it, toks, words, picks) }
+        val period = span ?: read?.period?.let { Span.of(it) }
         val used = hit?.tokens?.toSet() ?: emptySet()
-        val extra: Map<String, Any?> = if (whenInfo != null) mapOf("when" to whenInfo) else emptyMap()
-        if (words.isNotEmpty()) {
+        val extra: Map<String, Any?> = if (read != null) mapOf("when" to read.info) else emptyMap()
+        // 인물 조건: 검색어 속 인물 낱말 + 나이 기간의 주인(이미 낱말로 있으면 그대로)
+        val owner = if (span != null) agePerson?.let { sheetOwner(it) } else read?.owner
+        val groups = AgeOwner.groups(words.map { AgeOwner.Who(it.word, it.chosen) }, owner)
+        if (groups.isNotEmpty()) {
             val rest = if (hit == null) rest0 else dropTokens(rest0, used.map { toks[it] })
-            return searchPeople(words.map { it.chosen }, words.map { it.word }, rest, t0, period) + mapOf(
+            return searchPeople(groups.map { it.ids }, groups.map { it.name }, rest, t0, period) + mapOf(
                 // 화면의 인물 칩: 낱말, 고른 인물, 바꾸기 후보(풀이 포함), 칩 안내를 보일지
                 "words" to words.map { w -> mapOf("word" to w.word, "chosen" to w.chosen.toList(),
                     "cands" to w.cands.map { mapOf("ids" to it.ids.toList(), "note" to it.note) }) },
-                "hint" to !prefs.getBoolean("hint_seen", false)) + extra
+                "hint" to !prefs.getBoolean("hint_seen", false)) + extra +
+                (if (owner != null) mapOf("owner" to owner.ids.toList()) else emptyMap())
         }
         val scene = toks.filterIndexed { i, _ -> i !in used }
         if ((hit != null || span != null) && scene.all { it in FILLER }) { // 시기만: 그 기간의 순간을 최근 순으로
@@ -138,11 +164,19 @@ class Search(private val ctx: Context) {
      * 읽은 시기 말의 기간과 화면 칩 정보(#16). 칩: words(검색어에서 뺄 낱말), text(읽은 말), range(기간 표시),
      *   who(누구 나이인지), need: "owner"(누구 나이인지 골라야 함, cands 중에서) / "birth"(그 인물의 생년이 없음).
      * 나이 말의 인물: 검색어 속 인물(바로 앞에 있는 것 먼저) → 사용자가 칩에서 고른 인물(picks["@나이"]) → 생년이 있는 인물이 하나뿐이면 그 사람.
-     * 기간을 정하지 못하면 거르지 않는다(null).
+     * 기간을 정하지 못하면 거르지 않는다(null). 기간을 정한 나이 말이면 owner(나이 주인)도 — 인물 조건이 된다(#38)
      */
-    private fun whenOf(h: When.Hit, toks: List<String>, words: List<Word>, picks: Map<String, List<Long>>): Pair<Period?, Map<String, Any?>> {
+    private class WhenRead(val period: Period?, val info: Map<String, Any?>, val owner: AgeOwner.Who? = null)
+
+    /** 시트 나이 기간의 주인(#38): 인물 id → 이름. 그사이 지워졌으면 null(인물로 거르지 않는다) */
+    private fun sheetOwner(id: Long): AgeOwner.Who? =
+        db.readableDatabase.rawQuery("SELECT name FROM people WHERE id = ?", arrayOf(id.toString())).use {
+            if (it.moveToFirst()) AgeOwner.Who(it.getString(0), setOf(id)) else null
+        }
+
+    private fun whenOf(h: When.Hit, toks: List<String>, words: List<Word>, picks: Map<String, List<Long>>): WhenRead {
         val base = mapOf("words" to h.tokens.map { toks[it] }, "text" to h.text)
-        val age = h.age ?: return h.period to base + mapOf("range" to h.period!!.label())
+        val age = h.age ?: return WhenRead(h.period, base + mapOf("range" to h.period!!.label()))
         class Q(val id: Long, val name: String, val birth: Int?)
         val ps = ArrayList<Q>()
         db.readableDatabase.rawQuery("SELECT id, name, birth_year FROM people", null).use {
@@ -153,19 +187,17 @@ class Search(private val ctx: Context) {
         val owner = (first - 1 downTo 0).firstNotNullOfOrNull(wordOf) ?: toks.indices.firstNotNullOfOrNull(wordOf)
         val picked = picks["@나이"]?.firstOrNull()?.let { id -> ps.firstOrNull { it.id == id } }
         val born = ps.filter { it.birth != null }
-        val (who, ids) = when {
-            owner != null -> owner.word to owner.chosen.toList()
-            picked != null -> picked.name to listOf(picked.id)
-            born.size == 1 -> born[0].name to listOf(born[0].id)
-            else -> null to emptyList()
-        }
+        val o = AgeOwner.pick(owner?.let { AgeOwner.Who(it.word, it.chosen) }, picked?.let { AgeOwner.Who(it.name, setOf(it.id)) },
+            born.map { AgeOwner.Who(it.name, setOf(it.id)) })
+        val who = o?.name
+        val ids = o?.ids?.toList() ?: emptyList()
         val info = base + mapOf("age" to age.label, "who" to who)
-        if (ids.isEmpty()) return null to info + mapOf("need" to (if (born.isEmpty()) "birth" else "owner"), "cands" to born.map { it.id })
+        if (ids.isEmpty()) return WhenRead(null, info + mapOf("need" to (if (born.isEmpty()) "birth" else "owner"), "cands" to born.map { it.id }))
         val births = ids.map { id -> ps.firstOrNull { it.id == id }?.birth }
-        if (births.any { it == null }) return null to info + mapOf("need" to "birth")
-        if (births.toSet().size > 1) return null to info + mapOf("need" to "owner", "cands" to ids)
+        if (births.any { it == null }) return WhenRead(null, info + mapOf("need" to "birth"))
+        if (births.toSet().size > 1) return WhenRead(null, info + mapOf("need" to "owner", "cands" to ids))
         val p = age.period(births[0]!!)
-        return p to info + mapOf("range" to p.label())
+        return WhenRead(p, info + mapOf("range" to p.label()), o)
     }
 
     /** 기간 안의 구간(시작~끝이 겹치는)과 구간 밖 사진(찍은 날, 없으면 받은 날 — 짐작한 날짜도 넣는다). 기준은 Span 한곳 */

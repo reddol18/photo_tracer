@@ -131,11 +131,14 @@ class MainActivity : FlutterActivity() {
                 "search" -> bg {
                     val picks = call.argument<Map<String, List<Number>>>("picks")?.mapValues { (_, v) -> v.map { it.toLong() } } ?: emptyMap()
                     // from/to(ms): 기간 시트에서 고른 기간(#17), 검색어 속 시기 말보다 우선
-                    Search(this).search(call.argument<String>("q") ?: "", picks, span = span(call))
+                    // agePerson(#38): 시트에서 나이로 고른 기간의 주인 — 그 사람의 사진만(인물 조건으로 더한다)
+                    Search(this).search(call.argument<String>("q") ?: "", picks, span = span(call),
+                        agePerson = call.argument<Number>("agePerson")?.toLong())
                 }
                 // 기간 시트(#17): 고른 달·나이를 기간으로(When.sheet), 사진이 있는 해와 사진 수
                 "period" -> bg { When.sheet(call.arguments as Map<String, Any?>) }
-                "yearCounts" -> bg { Moments(this).years() }
+                // scope(#38): "moments"(홈: 순간에 든 사진만) / "all"·없음(검색: 모든 사진)
+                "yearCounts" -> bg { Moments(this).years(call.argument<String>("scope")) }
                 "searchHintSeen" -> bg { Search(this).hintSeen() }
                 "gender" -> bg { Search(this).gender() }
                 "setGender" -> bg { Search(this).setGender(call.argument<String>("g")) }
@@ -332,9 +335,12 @@ class MainActivity : FlutterActivity() {
     /** 묶음의 표지 얼굴: 가장 큰 얼굴 */
     private fun longs(v: List<Number>?): List<Long> = v?.map { it.toLong() } ?: emptyList()
 
-    /** 화면이 보낸 기간 거르기 from/to(ms, #17). 없으면 null(거르지 않음) */
-    private fun span(call: io.flutter.plugin.common.MethodCall): Span? =
-        Span.of(call.argument<Number>("from")?.toLong(), call.argument<Number>("to")?.toLong())
+    /** 화면이 보낸 기간 거르기(#17): ranges([[from, to], …] ms, #38)가 있으면 그것, 없으면 옛 from/to. 없으면 null(거르지 않음) */
+    private fun span(call: io.flutter.plugin.common.MethodCall): Span? {
+        val rs = call.argument<List<*>>("ranges")
+        if (rs != null) return Span.ofRanges(rs.map { (it as? List<*>)?.map { v -> v as? Number } ?: emptyList() })
+        return Span.of(call.argument<Number>("from")?.toLong(), call.argument<Number>("to")?.toLong())
+    }
 
     private fun cover(db: Db, person: Long): Long =
         db.readableDatabase.rawQuery("SELECT id FROM faces WHERE person = ? ORDER BY w * h DESC LIMIT 1", arrayOf(person.toString()))

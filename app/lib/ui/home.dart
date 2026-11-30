@@ -98,18 +98,41 @@ class _HomePageState extends State<HomePage> {
   int peopleSeq = 0; // onPeople 순번: 늦게 온 옛 목록이 덮지 않게
 
   /// 다른 곳에서 인물을 바꾸면(#27, #29 A) 인물 고르기 칩을 새로 읽고, 순간(카드의 이름·장 수·표지, 인물로 거른 목록)도 다시 읽는다.
-  /// 고른 인물이 지워지거나 합쳐져 없어졌으면 전체로 돌린다. 홈이 안 보이면 순간은 표시만 해 두고 보일 때 읽는다
+  /// 고른 인물이 지워지거나 합쳐져 없어졌으면 전체로 돌린다. 홈이 안 보이면 순간은 표시만 해 두고 보일 때 읽는다.
+  /// 나이로 고른 기간(#35)은 그 인물의 지금 생년·이름으로 다시 계산한다: 기간이 바뀌면 다시 읽고, 인물이 없거나 생년이 비면 기간을 푼다
   Future<void> onPeople() async {
     final s = ++peopleSeq;
     try {
       final p = await loadPeople();
       if (!mounted || s != peopleSeq) return;
+      final old = range;
+      var next = old;
+      if (old != null && old.byAge) {
+        try {
+          next = await refreshAgePick(old, p);
+        } catch (e) {
+          debugPrint('홈 나이 기간 다시 계산 실패: $e');
+        }
+        if (!mounted || s != peopleSeq) return;
+      }
+      // 그사이 사용자가 기간을 바꿨으면 그것을 둔다(setRange가 이미 다시 읽었다)
+      final mine = identical(range, old);
+      if (!mine) next = range;
       final gone = person != null && !p.any((e) => e['id'] == person);
+      final moved = mine && old != null && (next == null || !next.sameRanges(old));
+      // 나이 기간의 주인은 인물 칩도 된다(#38): 그 인물이 합쳐졌으면(#34) 칩도 남은 인물로
+      final owner = next?.agePerson;
+      final chip = owner != null && owner != person;
       setState(() {
         people = p..sort((a, b) => (b['n'] as int).compareTo(a['n'] as int));
-        if (gone) person = null;
+        if (owner != null) {
+          person = owner;
+        } else if (gone) {
+          person = null;
+        }
+        range = next;
       });
-      if (gone) {
+      if (gone || moved || chip) {
         dirty = false;
         reload();
       } else {
@@ -305,21 +328,30 @@ class _HomePageState extends State<HomePage> {
         if (scroll.hasClients) scroll.jumpTo(0);
       });
 
+  /// 인물 칩 고르기. 나이 기간(#38)이 걸린 채 다른 인물이나 '전체'로 바꾸면 그 기간을 푼다(그 사람의 나이이므로)
   void pick(int? id) {
     if (person == id) return;
-    setState(() => person = id);
+    setState(() {
+      person = id;
+      if (range?.agePerson != null && range!.agePerson != id) range = null;
+    });
     reload();
   }
 
+  /// 홈 시트의 연도 카드는 순간에 든 사진만 센다(#38, 홈 목록과 장 수가 맞게)
   Future<void> openPeriod() async {
-    final r = await showPeriodSheet(context, current: range);
+    final r = await showPeriodSheet(context, current: range, scope: 'moments');
     if (r == null || !mounted) return;
     setRange(r.pick);
   }
 
+  /// 기간 바꾸기. 나이 기간이면 그 주인을 인물 칩으로도 고른다(#38: 나이 기간의 주인은 언제나 인물 조건도 된다)
   void setRange(PeriodPick? p) {
     if (p == null && range == null) return;
-    setState(() => range = p);
+    setState(() {
+      range = p;
+      if (p?.agePerson != null) person = p!.agePerson;
+    });
     reload();
   }
 

@@ -33,6 +33,7 @@ final periodCalls = <Map<String, dynamic>>[]; // 'period'(기간 시트 → Kotl
 final prefSets = <Map<String, dynamic>>[]; // 'setPref'로 받은 {key, value}
 Map<String, dynamic> lastMonthIndex = {}; // 마지막 'monthIndex'의 인자(#19)
 final momentCalls = <Map<String, dynamic>>[]; // 'moments'로 받은 인자들
+final yearCountCalls = <Map<String, dynamic>>[]; // 'yearCounts'로 받은 인자들(#38 scope)
 
 /// 빠른 이동 막대(#19)용 가짜 목록: 해마다 달마다 [per]개씩, 최근 순. 날짜만 있는 가짜 순간
 List<Map<String, dynamic>> fakeYears(Map<int, List<int>> ym, {int per = 3}) {
@@ -46,11 +47,19 @@ List<Map<String, dynamic>> fakeYears(Map<int, List<int>> ym, {int per = 3}) {
   ];
 }
 
-/// scenario['all']을 기간(from/to)으로 거른 목록. Kotlin과 같이 최근 순
+/// 거르기 인자의 기간 목록(#38 ranges: [[from, to], …]). 기간이 없으면 null
+List<List<int>>? rangesOf(Map<String, dynamic> a) =>
+    (a['ranges'] as List?)?.map((e) => (e as List).cast<int>()).toList();
+
+/// 첫 기간의 처음·끝(기간 하나짜리 시험용)
+int? fromOf(Map<String, dynamic> a) => rangesOf(a)?.first[0];
+int? toOf(Map<String, dynamic> a) => rangesOf(a)?.first[1];
+
+/// scenario['all']을 기간(ranges, 하나라도 겹치면)으로 거른 목록. Kotlin과 같이 최근 순
 List<Map<String, dynamic>> allMoments(Map<String, dynamic> a) {
   final all = (scenario['all'] as List).cast<Map<String, dynamic>>();
-  final from = a['from'] as int?, to = a['to'] as int?;
-  return [for (final m in all) if ((from == null || (m['end'] as int) >= from) && (to == null || (m['start'] as int) <= to)) m];
+  final rs = rangesOf(a);
+  return [for (final m in all) if (rs == null || rs.any((r) => (m['end'] as int) >= r[0] && (m['start'] as int) <= r[1])) m];
 }
 
 /// Kotlin MonthIndex.of와 같은 규칙(달마다 첫 위치와 개수)
@@ -67,23 +76,39 @@ List<Map<String, int>> monthIndexOf(List<Map<String, dynamic>> list) {
 }
 
 /// 'period'의 가짜: 달은 그대로 기간으로, 나이는 연 나이(Kotlin When.Age 규칙을 흉내 — 규칙 자체는 Kotlin SpanTest가 본다)
+/// 연도 여러 개(#38)는 해마다 한 기간(Kotlin은 이어진 해를 합치지만 거르는 결과는 같다)
 Map<String, dynamic> fakePeriod(Map<String, dynamic> a) {
   int from(int y, int m) => DateTime(y, m).millisecondsSinceEpoch;
+  Map<String, dynamic> one(int f, int t, String range, [String? age]) =>
+      {'ranges': [[f, t]], 'from': f, 'to': t, 'range': range, 'age': ?age};
+  if (a['kind'] == 'years') {
+    final ys = [...(a['years'] as List).cast<int>()]..sort(); // 받은 인자는 그대로 두고
+    final rs = [for (final y in ys) [from(y, 1), from(y + 1, 1) - 1]];
+    return {'ranges': rs, 'from': rs.first[0], 'to': rs.last[1], 'range': '${ys.reversed.join('·')}년'};
+  }
   if (a['kind'] == 'age') {
     final birth = a['birth'] as int, x = a['a']['n'] as int, z = a['b']['n'] as int;
+    String label(Map m) => m['kind'] == '대' ? (m['n'] == 70 ? '70대 이후' : '${m['n']}대') : '${m['n']}살';
+    if (a['a']['kind'] == '대' || a['b']['kind'] == '대') {
+      // 대 나이: 생년 + N0 ~ 생년 + N0 + 9, 70대 이후는 끝 없음
+      final y1 = birth + x, y2 = z == 70 ? 9999 : birth + z + 9;
+      final l = label(a['a']) == label(a['b']) ? label(a['a']) : '${label(a['a'])}~${label(a['b'])}';
+      return one(from(y1, 1), from(y2 + 1, 1) - 1, z == 70 ? '$y1년 이후' : '$y1~$y2년', l);
+    }
     final y1 = birth + x, y2 = birth + z;
-    return {'from': from(y1, 1), 'to': from(y2 + 1, 1) - 1, 'range': y1 == y2 ? '$y1년' : '$y1~$y2년',
-            'age': x == z ? '$x살' : '$x~$z살'};
+    return one(from(y1, 1), from(y2 + 1, 1) - 1, y1 == y2 ? '$y1년' : '$y1~$y2년', x == z ? '$x살' : '$x~$z살');
   }
   final y1 = a['y1'] as int, m1 = a['m1'] as int, y2 = a['y2'] as int, m2 = a['m2'] as int;
-  return {'from': from(y1, m1), 'to': from(y2, m2 + 1) - 1,
-          'range': y1 == y2 && m1 == 1 && m2 == 12 ? '$y1년' : '$y1.$m1~$y2.$m2'};
+  return one(from(y1, m1), from(y2, m2 + 1) - 1,
+      y1 == y2 && m1 == 1 && m2 == 12 ? '$y1년' : m1 == 1 && m2 == 12 ? '$y1~$y2년' : '$y1.$m1~$y2.$m2');
 }
 
 Future<Object?> fake(MethodCall call) async {
   switch (call.method) {
     case 'yearCounts':
-      return [{'year': 2025, 'n': 1204}, {'year': 2023, 'n': 840}, {'year': 2019, 'n': 12}];
+      yearCountCalls.add(Map<String, dynamic>.from(call.arguments as Map? ?? {}));
+      // 2010년은 0장(#38: 홈에서 순간에 든 사진이 없는 해) — 카드에서 빠진다
+      return [{'year': 2025, 'n': 1204}, {'year': 2023, 'n': 840}, {'year': 2019, 'n': 12}, {'year': 2010, 'n': 0}];
     case 'period':
       final a = Map<String, dynamic>.from(call.arguments as Map);
       periodCalls.add(a);
@@ -120,7 +145,7 @@ Future<Object?> fake(MethodCall call) async {
         final o = call.arguments['offset'] as int, l = call.arguments['limit'] as int;
         return all.sublist(o.clamp(0, all.length), (o + l).clamp(0, all.length));
       }
-      if (scenario['noMomentsInRange'] == true && call.arguments['from'] != null) return [];
+      if (scenario['noMomentsInRange'] == true && call.arguments['ranges'] != null) return [];
       if (scenario['moments'] != null) return call.arguments['offset'] == 0 ? scenario['moments'] : [];
       return [
         for (var i = 0; i < 5; i++)
@@ -185,7 +210,8 @@ Future<Object?> fake(MethodCall call) async {
         }
         return {'items': [{'kind': 'photo', 'cover': 102, 'date': day}], 'rest': rest.join(' '),
                 'who': ws.isEmpty ? null : ws.map((w) => w['word']).join(' · '), 'photos': 1, 'words': ws, 'hint': false,
-                'when': call.arguments['from'] != null ? null : when}; // 시트 기간이 오면 Kotlin은 시기 칩을 주지 않는다(#17)
+                'when': call.arguments['ranges'] != null ? null : when, // 시트 기간이 오면 Kotlin은 시기 칩을 주지 않는다(#17)
+                if (call.arguments['agePerson'] != null) 'owner': [call.arguments['agePerson']]}; // 나이 주인(#38)
       }
       return {'items': [
         {'kind': 'segment', 'id': 1, 'cover': 101, 'n': 18, 'date': day, 'date_source': 'exif'},
@@ -220,6 +246,7 @@ void main() {
     lastMoments = {};
     lastMonthIndex = {};
     momentCalls.clear();
+    yearCountCalls.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, fake);
   });
 
@@ -490,12 +517,12 @@ void main() {
     expect(find.text('기간으로 거르기'), findsNothing);
     expect(find.text('2023년'), findsOneWidget);
     expect(find.text('기간'), findsNothing);
-    expect(lastMoments['from'], DateTime(2023).millisecondsSinceEpoch);
-    expect(lastMoments['to'], DateTime(2024).millisecondsSinceEpoch - 1);
+    expect(fromOf(lastMoments), DateTime(2023).millisecondsSinceEpoch);
+    expect(toOf(lastMoments), DateTime(2024).millisecondsSinceEpoch - 1);
     await t.tap(find.text('딸').first); // 인물 거르기와 함께
     await settle(t);
     expect(lastMoments['person'], 3);
-    expect(lastMoments['from'], DateTime(2023).millisecondsSinceEpoch);
+    expect(fromOf(lastMoments), DateTime(2023).millisecondsSinceEpoch);
     // 다시 열면 고른 해가 그대로
     await t.tap(find.text('2023년'));
     await anim(t);
@@ -503,7 +530,7 @@ void main() {
     await t.tap(find.text('풀기')); // 시트의 '풀기'
     await anim(t);
     expect(find.text('기간'), findsOneWidget);
-    expect(lastMoments['from'], isNull);
+    expect(fromOf(lastMoments), isNull);
     expect(lastMoments['person'], 3);
     // 칩의 ✕
     await t.tap(find.byKey(const ValueKey('home-period-chip')));
@@ -512,7 +539,7 @@ void main() {
     await t.tap(find.byTooltip('기간 풀기'));
     await settle(t);
     expect(find.text('기간'), findsOneWidget);
-    expect(lastMoments['from'], isNull);
+    expect(fromOf(lastMoments), isNull);
     await cleanup(t);
   });
 
@@ -633,7 +660,7 @@ void main() {
     await anim(t);
     await t.tap(find.text('딸 1~5살 보기')); // 2019~2023년
     await anim(t);
-    expect(lastMonthIndex['from'], DateTime(2019).millisecondsSinceEpoch);
+    expect(fromOf(lastMonthIndex), DateTime(2019).millisecondsSinceEpoch);
     expect(bar, findsOneWidget);
     expect(find.text("'23"), findsOneWidget);
     expect(find.text("'19"), findsOneWidget);
@@ -804,7 +831,7 @@ void main() {
     await t.tap(find.text('딸 1~2살 보기'));
     await anim(t);
     expect(find.text('딸 1~2살'), findsOneWidget);
-    expect(lastMoments['from'], DateTime(2019).millisecondsSinceEpoch);
+    expect(fromOf(lastMoments), DateTime(2019).millisecondsSinceEpoch);
     await cleanup(t);
   });
 
@@ -830,26 +857,26 @@ void main() {
     await t.tap(find.byKey(const ValueKey('add-period-chip')));
     await pickYear(t, 2025);
     expect(searches.last, '딸 바다');
-    expect(lastSearch['from'], DateTime(2025).millisecondsSinceEpoch);
+    expect(fromOf(lastSearch), DateTime(2025).millisecondsSinceEpoch);
     expect(find.byKey(const ValueKey('period-chip')), findsOneWidget);
     expect(find.text('2025년'), findsOneWidget);
     expect(find.byKey(const ValueKey('add-period-chip')), findsNothing);
     await t.tap(find.byTooltip('딸 빼기')); // 인물을 빼도 기간은 그대로
     await settle(t);
     expect(searches.last, '바다');
-    expect(lastSearch['from'], DateTime(2025).millisecondsSinceEpoch);
+    expect(fromOf(lastSearch), DateTime(2025).millisecondsSinceEpoch);
     expect(find.text('2025년'), findsOneWidget);
     await t.tap(find.byTooltip('2025년 빼기'));
     await settle(t);
     expect(searches.last, '바다');
-    expect(lastSearch['from'], isNull);
+    expect(fromOf(lastSearch), isNull);
     expect(find.byKey(const ValueKey('add-period-chip')), findsOneWidget);
     // 새 검색어를 치면 시트 기간은 풀린다
     await t.tap(find.byKey(const ValueKey('add-period-chip')));
     await pickYear(t, 2023);
-    expect(lastSearch['from'], isNotNull);
+    expect(fromOf(lastSearch), isNotNull);
     await type(t, '캠핑');
-    expect(lastSearch['from'], isNull);
+    expect(fromOf(lastSearch), isNull);
     await cleanup(t);
   });
 
@@ -862,7 +889,7 @@ void main() {
     await t.tap(find.text('작년: 2025년'));
     await pickYear(t, 2023);
     expect(searches.last, '딸 바다'); // 검색어 속 '작년'은 지우고
-    expect(lastSearch['from'], DateTime(2023).millisecondsSinceEpoch); // 고른 기간으로
+    expect(fromOf(lastSearch), DateTime(2023).millisecondsSinceEpoch); // 고른 기간으로
     expect(find.text('작년: 2025년'), findsNothing);
     expect(find.byKey(const ValueKey('period-chip')), findsOneWidget);
     expect(find.text('2023년'), findsOneWidget);
@@ -871,7 +898,7 @@ void main() {
     await t.tap(find.text('작년: 2025년'));
     await pickYear(t, 2019);
     expect(searches.last, '');
-    expect(lastSearch['from'], DateTime(2019).millisecondsSinceEpoch);
+    expect(fromOf(lastSearch), DateTime(2019).millisecondsSinceEpoch);
     expect(find.text('2019년'), findsOneWidget);
     final n = searches.length;
     await t.tap(find.byTooltip('2019년 빼기'));
@@ -937,6 +964,383 @@ void main() {
     await t.tap(find.byKey(const ValueKey('add-period-chip')));
     await pickYear(t, 2023);
     expect(find.byKey(const ValueKey('period-chip')), findsOneWidget);
+    await cleanup(t);
+  });
+
+  // ───── #38 연도 여러 개 · 기간 · 어른 나이
+  Finder tab(String s) => find.descendant(of: find.byType(TabBar), matching: find.text(s));
+
+  testWidgets('홈: 연도 탭에서 여러 해를 토글 → 고른 해만(ranges 여럿), 칩 "2025·2019년", 다시 열면 그대로 (#38)', (t) async {
+    await show(t, const Shell());
+    await t.tap(find.byKey(const ValueKey('home-period-chip')));
+    await anim(t);
+    expect(tab('연도'), findsOneWidget);
+    expect(tab('기간'), findsOneWidget);
+    expect(tab('인물 나이'), findsOneWidget);
+    for (final y in [2025, 2019, 2023, 2023]) { // 2023은 넣었다 뺀다
+      await t.tap(find.byKey(ValueKey('year-$y')));
+      await anim(t);
+    }
+    expect(periodCalls.last, {'kind': 'years', 'years': [2025, 2019]});
+    await t.tap(find.text('2025·2019년 보기'));
+    await anim(t);
+    expect(find.text('2025·2019년'), findsOneWidget);
+    expect(rangesOf(lastMoments), [
+      [DateTime(2019).millisecondsSinceEpoch, DateTime(2020).millisecondsSinceEpoch - 1],
+      [DateTime(2025).millisecondsSinceEpoch, DateTime(2026).millisecondsSinceEpoch - 1],
+    ]);
+    expect(lastMoments.containsKey('from'), isFalse); // 옛 from/to는 보내지 않는다
+    // 다시 열면 연도 탭에 고른 해들이 그대로
+    await t.tap(find.text('2025·2019년'));
+    await anim(t);
+    expect(find.text('2025·2019년 보기'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('year-2019'))); // 하나 빼면 "2025년"
+    await anim(t);
+    expect(find.text('2025년 보기'), findsOneWidget);
+    await cleanup(t);
+  });
+
+  testWidgets('홈: 기간 탭에서 두 해를 누르면 그 사이 전부(months), 세 번째는 새로, 다시 열면 기간 탭 (#38)', (t) async {
+    await show(t, const Shell());
+    await t.tap(find.byKey(const ValueKey('home-period-chip')));
+    await anim(t);
+    await t.tap(tab('기간'));
+    await anim(t);
+    expect(find.text('직접 고르기'), findsOneWidget); // 직접 고르기는 기간 탭에
+    await t.tap(find.byKey(const ValueKey('year-2025')));
+    await anim(t);
+    expect(periodCalls.last, {'kind': 'months', 'y1': 2025, 'm1': 1, 'y2': 2025, 'm2': 12}); // 하나면 그 해
+    await t.tap(find.byKey(const ValueKey('year-2019')));
+    await anim(t);
+    expect(periodCalls.last, {'kind': 'months', 'y1': 2019, 'm1': 1, 'y2': 2025, 'm2': 12}); // 작은 해 1월 ~ 큰 해 12월
+    expect(find.text('2019~2025년 보기'), findsOneWidget);
+    // 사이 해(2023) 카드도 칠해진다
+    final card = find.byKey(const ValueKey('year-2023'));
+    expect(t.widget<Material>(card).color, Theme.of(t.element(card)).colorScheme.primary);
+    await t.tap(find.byKey(const ValueKey('year-2023'))); // 세 번째: 새로 시작
+    await anim(t);
+    expect(periodCalls.last, {'kind': 'months', 'y1': 2023, 'm1': 1, 'y2': 2023, 'm2': 12});
+    await t.tap(find.byKey(const ValueKey('year-2019')));
+    await anim(t);
+    await t.tap(find.text('2019~2023년 보기'));
+    await anim(t);
+    expect(find.text('2019~2023년'), findsOneWidget);
+    expect(rangesOf(lastMoments), [[DateTime(2019).millisecondsSinceEpoch, DateTime(2024).millisecondsSinceEpoch - 1]]);
+    // 다시 열면 기간 탭, 고른 기간 그대로
+    await t.tap(find.text('2019~2023년'));
+    await anim(t);
+    expect(find.text('직접 고르기'), findsOneWidget);
+    expect(find.text('2019~2023년 보기'), findsOneWidget);
+    await cleanup(t);
+  });
+
+  testWidgets('홈: 나이 탭 "더 보기"로 10대~70대 이후, 다시 열면 펼친 채로 (#38)', (t) async {
+    await show(t, const Shell());
+    await t.tap(find.byKey(const ValueKey('home-period-chip')));
+    await anim(t);
+    await t.tap(tab('인물 나이'));
+    await anim(t);
+    await t.tap(find.byKey(const ValueKey('age-who-3')));
+    expect(find.byKey(const ValueKey('age-30대')), findsNothing);
+    await t.ensureVisible(find.byKey(const ValueKey('age-more')));
+    await t.tap(find.byKey(const ValueKey('age-more')));
+    await anim(t);
+    for (final l in ['10대', '20대', '30대', '40대', '50대', '60대', '70대 이후']) {
+      expect(find.byKey(ValueKey('age-$l')), findsOneWidget);
+    }
+    await t.ensureVisible(find.byKey(const ValueKey('age-30대')));
+    await t.tap(find.byKey(const ValueKey('age-30대')));
+    await anim(t);
+    expect(periodCalls.last, {'kind': 'age', 'birth': 2018, 'a': {'kind': '대', 'n': 30}, 'b': {'kind': '대', 'n': 30}});
+    expect(find.text('딸 30대 → 2048년 1월 ~ 2057년 12월'), findsOneWidget);
+    await t.ensureVisible(find.byKey(const ValueKey('age-70대 이후')));
+    await t.tap(find.byKey(const ValueKey('age-70대 이후')));
+    await anim(t);
+    expect(periodCalls.last['b'], {'kind': '대', 'n': 70});
+    expect(find.text('딸 30대~70대 이후 → 2048년 1월부터'), findsOneWidget); // 끝이 없으면 "…부터"
+    await t.tap(find.text('딸 30대~70대 이후 보기'));
+    await anim(t);
+    expect(find.text('딸 30대~70대 이후'), findsOneWidget);
+    await t.tap(find.text('딸 30대~70대 이후'));
+    await anim(t);
+    expect(find.byKey(const ValueKey('age-30대')), findsOneWidget); // 펼친 채로
+    expect(find.text('딸 30대~70대 이후 보기'), findsOneWidget);
+    await cleanup(t);
+  });
+
+  // ───── #35 고른 나이 기간을 인물 변경에 맞춤
+  testWidgets('홈: 나이로 고른 기간은 생년·이름을 고치면 다시 계산, 인물을 지우면 풀린다 (#35)', (t) async {
+    var ps = [for (final p in people) {...p}];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'people') return ps;
+      return fake(call);
+    });
+    await show(t, const Shell());
+    await t.tap(find.byKey(const ValueKey('home-period-chip')));
+    await anim(t);
+    await t.tap(tab('인물 나이'));
+    await anim(t);
+    await t.tap(find.byKey(const ValueKey('age-who-3')));
+    await t.tap(find.byKey(const ValueKey('age-1살')));
+    await t.tap(find.byKey(const ValueKey('age-2살')));
+    await anim(t);
+    await t.tap(find.text('딸 1~2살 보기'));
+    await anim(t);
+    expect(fromOf(lastMoments), DateTime(2019).millisecondsSinceEpoch);
+    // 생년 2018 → 2020, 이름 딸 → 인물A
+    ps = [for (final p in people) p['id'] == 3 ? {...p, 'name': '인물A', 'birth_year': 2020} : {...p}];
+    peopleVersion.value++;
+    await t.pump(const Duration(milliseconds: 400));
+    await anim(t);
+    expect(find.text('인물A 1~2살'), findsOneWidget);
+    expect(fromOf(lastMoments), DateTime(2021).millisecondsSinceEpoch);
+    expect(periodCalls.last, {'kind': 'age', 'birth': 2020, 'a': {'kind': '살', 'n': 1}, 'b': {'kind': '살', 'n': 2}});
+    // 이름만 바뀌면 칩 글만(목록은 제자리에서 다시 읽을 뿐 기간은 같다)
+    ps = [for (final p in ps) p['id'] == 3 ? {...p, 'name': '딸'} : p];
+    peopleVersion.value++;
+    await t.pump(const Duration(milliseconds: 400));
+    await anim(t);
+    expect(find.text('딸 1~2살'), findsOneWidget);
+    expect(fromOf(lastMoments), DateTime(2021).millisecondsSinceEpoch);
+    // 생년을 비우면 풀린다
+    ps = [for (final p in ps) p['id'] == 3 ? {...p, 'birth_year': null} : p];
+    peopleVersion.value++;
+    await t.pump(const Duration(milliseconds: 400));
+    await anim(t);
+    expect(find.text('딸 1~2살'), findsNothing);
+    expect(fromOf(lastMoments), isNull);
+    expect(find.byTooltip('기간 풀기'), findsNothing);
+    await cleanup(t);
+  });
+
+  testWidgets('검색: 나이로 고른 기간은 생년을 고치면 다시 검색, 인물을 지우면 풀린다 (#35)', (t) async {
+    scenario['dynamicSearch'] = true;
+    var ps = [for (final p in people) {...p}];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'people') return ps;
+      return fake(call);
+    });
+    await show(t, const Scaffold(body: SearchPage()));
+    await type(t, '엄마 바다');
+    await t.tap(find.byKey(const ValueKey('add-period-chip')));
+    await anim(t);
+    await t.tap(tab('인물 나이'));
+    await anim(t);
+    await t.tap(find.byKey(const ValueKey('age-who-3')));
+    await t.tap(find.byKey(const ValueKey('age-1살')));
+    await anim(t);
+    await t.tap(find.text('딸 1살 보기'));
+    await anim(t);
+    expect(fromOf(lastSearch), DateTime(2019).millisecondsSinceEpoch);
+    expect(find.text('딸 1살: 2019년'), findsOneWidget);
+    final n = searches.length;
+    ps = [for (final p in people) p['id'] == 3 ? {...p, 'birth_year': 2020} : {...p}];
+    peopleVersion.value++;
+    await t.pump(const Duration(milliseconds: 400));
+    await anim(t);
+    expect(searches.length, n + 1);
+    expect(searches.last, '엄마 바다');
+    expect(fromOf(lastSearch), DateTime(2021).millisecondsSinceEpoch);
+    expect(find.text('딸 1살: 2021년'), findsOneWidget);
+    // 인물을 지우면 기간을 풀고 검색어만으로
+    ps = [for (final p in ps) if (p['id'] != 3) p];
+    peopleVersion.value++;
+    await t.pump(const Duration(milliseconds: 400));
+    await anim(t);
+    expect(searches.last, '엄마 바다');
+    expect(fromOf(lastSearch), isNull);
+    expect(find.byKey(const ValueKey('add-period-chip')), findsOneWidget);
+    await cleanup(t);
+  });
+
+  // ───── #38 폰 확인 피드백
+  Future<void> openAgeTab(WidgetTester t) async {
+    await t.tap(find.byKey(const ValueKey('home-period-chip')));
+    await anim(t);
+    await t.tap(tab('인물 나이'));
+    await anim(t);
+  }
+
+  testWidgets('홈 시트 연도 카드는 순간에 든 사진만(scope moments), 0장인 해는 빼고, 검색 시트는 모든 사진(all) (#38)', (t) async {
+    scenario['dynamicSearch'] = true;
+    await show(t, const Shell());
+    await t.tap(find.byKey(const ValueKey('home-period-chip')));
+    await anim(t);
+    expect(yearCountCalls.last, {'scope': 'moments'});
+    expect(find.byKey(const ValueKey('year-2025')), findsOneWidget);
+    expect(find.byKey(const ValueKey('year-2010')), findsNothing); // 0장
+    await t.pumpWidget(const SizedBox());
+    await show(t, const Scaffold(body: SearchPage()));
+    await type(t, '바다');
+    await t.tap(find.byKey(const ValueKey('add-period-chip')));
+    await anim(t);
+    expect(yearCountCalls.last, {'scope': 'all'});
+    await cleanup(t);
+  });
+
+  testWidgets('누구 나이로?: 고른 사람에게만 체크 표시, 안 고른 사람은 흐리게 (#38)', (t) async {
+    await show(t, const Shell());
+    await openAgeTab(t);
+    double opacityOf(int id) =>
+        t.widget<Opacity>(find.descendant(of: find.byKey(ValueKey('age-who-$id')), matching: find.byType(Opacity))).opacity;
+    // 생년 있는 인물이 둘(엄마·딸)이라 아직 아무도 안 골랐다 — 모두 또렷하게, 체크 없음
+    expect(find.byKey(const ValueKey('age-who-check-1')), findsNothing);
+    expect(find.byKey(const ValueKey('age-who-check-3')), findsNothing);
+    expect(opacityOf(1), 1.0);
+    await t.tap(find.byKey(const ValueKey('age-who-3')));
+    await anim(t);
+    expect(find.byKey(const ValueKey('age-who-check-3')), findsOneWidget);
+    expect(find.byKey(const ValueKey('age-who-check-1')), findsNothing);
+    expect(t.widget<Semantics>(find.byKey(const ValueKey('age-who-3'))).properties.selected, isTrue);
+    expect(t.widget<Semantics>(find.byKey(const ValueKey('age-who-1'))).properties.selected, isFalse);
+    expect(opacityOf(3), 1.0);
+    expect(opacityOf(1), 0.6);
+    await t.tap(find.byKey(const ValueKey('age-who-1')));
+    await anim(t);
+    expect(find.byKey(const ValueKey('age-who-check-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('age-who-check-3')), findsNothing);
+    await cleanup(t);
+  });
+
+  testWidgets('홈: 나이 기간을 고르면 인물 칩도 그 사람, 다른 인물·전체로 바꾸면 기간이 풀린다 (#38)', (t) async {
+    await show(t, const Shell());
+    Future<void> pickAge() async {
+      await openAgeTab(t);
+      await t.tap(find.byKey(const ValueKey('age-who-3')));
+      await t.tap(find.byKey(const ValueKey('age-1살')));
+      await anim(t);
+      await t.tap(find.text('딸 1살 보기'));
+      await anim(t);
+    }
+
+    await pickAge();
+    expect(lastMoments['person'], 3); // 나이 주인이 인물 조건
+    expect(fromOf(lastMoments), DateTime(2019).millisecondsSinceEpoch);
+    expect(find.text('딸 1살'), findsOneWidget);
+    // 다른 인물 칩: 기간을 푼다(딸의 나이였으므로)
+    await t.tap(find.text('엄마').first);
+    await settle(t);
+    expect(lastMoments['person'], 1);
+    expect(rangesOf(lastMoments), isNull);
+    expect(find.byTooltip('기간 풀기'), findsNothing);
+    // '전체'도 같다
+    await pickAge();
+    expect(lastMoments['person'], 3);
+    await t.tap(find.text('전체').first);
+    await settle(t);
+    expect(lastMoments['person'], isNull);
+    expect(rangesOf(lastMoments), isNull);
+    // 연도 기간은 인물 칩과 따로 논다
+    await t.tap(find.text('딸').first);
+    await settle(t);
+    await t.tap(find.byKey(const ValueKey('home-period-chip')));
+    await pickYear(t, 2023);
+    expect(lastMoments['person'], 3);
+    await t.tap(find.text('엄마').first);
+    await settle(t);
+    expect(lastMoments['person'], 1);
+    expect(fromOf(lastMoments), DateTime(2023).millisecondsSinceEpoch);
+    await cleanup(t);
+  });
+
+  testWidgets('홈: 나이 주인이 합쳐지면(#34) 인물 칩도 남은 인물로 (#38)', (t) async {
+    var ps = [for (final p in people) {...p}];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'people') return ps;
+      return fake(call);
+    });
+    await show(t, const Shell());
+    await openAgeTab(t);
+    await t.tap(find.byKey(const ValueKey('age-who-3')));
+    await t.tap(find.byKey(const ValueKey('age-1살')));
+    await anim(t);
+    await t.tap(find.text('딸 1살 보기'));
+    await anim(t);
+    expect(lastMoments['person'], 3);
+    // 딸(3)을 인물A(9, 생년 같음)에 합침
+    mergedPeople[3] = 9;
+    addTearDown(mergedPeople.clear);
+    ps = [for (final p in people) if (p['id'] != 3) {...p}, {...people[2], 'id': 9, 'name': '인물A'}];
+    peopleVersion.value++;
+    await t.pump(const Duration(milliseconds: 400));
+    await anim(t);
+    expect(lastMoments['person'], 9);
+    expect(find.text('인물A 1살'), findsOneWidget);
+    await cleanup(t);
+  });
+
+  testWidgets('검색 시트: 나이 기간이면 그 주인의 사진만(search의 agePerson), 얼굴 줄도 고른 사람으로 (#38)', (t) async {
+    scenario['dynamicSearch'] = true;
+    await show(t, const Scaffold(body: SearchPage()));
+    await type(t, '바다');
+    await t.tap(find.byKey(const ValueKey('add-period-chip')));
+    await anim(t);
+    await t.tap(tab('인물 나이'));
+    await anim(t);
+    await t.tap(find.byKey(const ValueKey('age-who-3')));
+    await t.tap(find.byKey(const ValueKey('age-1살')));
+    await anim(t);
+    await t.tap(find.text('딸 1살 보기'));
+    await anim(t);
+    expect(lastSearch['agePerson'], 3);
+    expect(fromOf(lastSearch), DateTime(2019).millisecondsSinceEpoch);
+    expect(t.widget<Semantics>(find.byKey(const ValueKey('face-3'))).properties.selected, isTrue);
+    expect(t.widget<Semantics>(find.byKey(const ValueKey('face-1'))).properties.selected, isFalse);
+    // 연도 기간이면 인물 조건 없음
+    await t.tap(find.byKey(const ValueKey('period-chip')));
+    await anim(t);
+    await t.tap(tab('연도'));
+    await anim(t);
+    await t.tap(find.byKey(const ValueKey('year-2023')));
+    await anim(t);
+    await t.tap(find.text('2023년 보기'));
+    await anim(t);
+    expect(lastSearch.containsKey('agePerson'), isFalse);
+    await cleanup(t);
+  });
+
+  testWidgets('기간 시트: 둘 고른 뒤 끝 칩을 다시 누르면 그것만 풀리고, 그 밖은 새로 (나이 칩·기간 탭 연도 카드) (#38)', (t) async {
+    await show(t, const Shell());
+    await openAgeTab(t);
+    await t.tap(find.byKey(const ValueKey('age-who-3')));
+    Future<void> age(String l) async {
+      await t.tap(find.byKey(ValueKey('age-$l')));
+      await anim(t);
+    }
+
+    await age('1살');
+    await age('3살');
+    expect(find.text('딸 1~3살 보기'), findsOneWidget);
+    await age('3살'); // 끝 b → 1살만 남는다
+    expect(find.text('딸 1살 보기'), findsOneWidget);
+    await age('3살');
+    await age('1살'); // 끝 a → 3살만 남는다
+    expect(find.text('딸 3살 보기'), findsOneWidget);
+    await age('1살');
+    expect(find.text('딸 1~3살 보기'), findsOneWidget);
+    await age('2살'); // 사이 칩 → 그것 하나로 새로
+    expect(find.text('딸 2살 보기'), findsOneWidget);
+    await age('2살'); // 하나뿐이면 다시 누르면 풀림
+    expect(find.text('나이를 골라 주세요.'), findsOneWidget);
+    // 기간 탭 연도 카드도 같은 규칙
+    await t.tap(tab('기간'));
+    await anim(t);
+    Future<void> year(int y) async {
+      await t.tap(find.byKey(ValueKey('year-$y')));
+      await anim(t);
+    }
+
+    await year(2019);
+    await year(2025);
+    expect(find.text('2019~2025년 보기'), findsOneWidget);
+    await year(2025); // 끝 → 2019년만
+    expect(periodCalls.last, {'kind': 'months', 'y1': 2019, 'm1': 1, 'y2': 2019, 'm2': 12});
+    await year(2025);
+    await year(2019); // 끝 → 2025년만
+    expect(periodCalls.last, {'kind': 'months', 'y1': 2025, 'm1': 1, 'y2': 2025, 'm2': 12});
+    await year(2019);
+    await year(2023); // 사이 해 → 새로
+    expect(periodCalls.last, {'kind': 'months', 'y1': 2023, 'm1': 1, 'y2': 2023, 'm2': 12});
     await cleanup(t);
   });
 
