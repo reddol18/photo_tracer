@@ -181,17 +181,35 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   List<Map<String, dynamic>> runs = [];
   List<int> fakes = [0, 0]; // 인물 찾기에서 뺀 이미지: 화면 캡처, 만든 이미지(AI 그림·연예인 사진)
   String? exported;
+  late int _runsGen; // 마지막으로 본 Status.runsGen
+  int _loadSeq = 0; // 겹쳐 돈 load에서 늦게 온 옛 결과가 덮어쓰지 않게
 
   @override
   void initState() {
     super.initState();
+    _runsGen = Status.i.runsGen;
+    Status.i.addListener(_onStatus);
+    load();
+  }
+
+  @override
+  void dispose() {
+    Status.i.removeListener(_onStatus);
+    super.dispose();
+  }
+
+  /// 정리가 끝나거나 시작해 기록이 바뀌면(#36) 당기지 않아도 다시 읽는다
+  void _onStatus() {
+    if (Status.i.runsGen == _runsGen) return;
+    _runsGen = Status.i.runsGen;
     load();
   }
 
   Future<void> load() async {
+    final seq = ++_loadSeq;
     final r = await channel.invokeMethod('runs');
     final f = await channel.invokeMethod('fakeCounts');
-    if (mounted) {
+    if (mounted && seq == _loadSeq) {
       setState(() {
         runs = (r as List).map((e) => Map<String, dynamic>.from(e)).toList();
         fakes = (f as List).cast<int>();

@@ -142,8 +142,10 @@ class Status extends ChangeNotifier {
       s = Map<String, dynamic>.from(await channel.invokeMethod('status'));
       _checkPeopleGen();
       _checkSegmentsGen();
-      if (scan || _tick++ % 20 == 0) {
+      final flipped = _checkRunning();
+      if (scan || flipped || _tick++ % 20 == 0) {
         runs = ((await channel.invokeMethod('runs')) as List).map((e) => Map<String, dynamic>.from(e)).toList();
+        _checkRuns();
       }
       error = null;
     } catch (e) {
@@ -171,6 +173,41 @@ class Status extends ChangeNotifier {
     if (g == null) return;
     if (_segmentsGen != null && g != _segmentsGen) segmentsVersion.value++;
     _segmentsGen = g;
+  }
+
+  bool? _running; // 처음 읽은 값은 기준으로만 둔다
+
+  /// 정리가 시작되거나 끝난 틱(#36): 1분(20틱)을 기다리지 않고 그 자리에서 runs를 다시 읽게 한다
+  bool _checkRunning() {
+    final r = s?['running'] == true;
+    final flipped = _running != null && r != _running;
+    _running = r;
+    return flipped;
+  }
+
+  String? _runsKey; // 처음 읽은 값은 기준으로만 둔다
+  int _runsGen = 0;
+
+  /// 다시 읽은 정리 기록이 달라졌을 때마다 오른다(#36). 진단 화면이 이걸 보고 기록을 다시 읽는다
+  int get runsGen => _runsGen;
+
+  void _checkRuns() {
+    final f = runs.isEmpty ? null : runs.first;
+    final k = '${runs.length}|${f?['start']}|${f?['end']}|${f?['stop']}|${f?['last']}|${f?['photos']}';
+    if (_runsKey != null && k != _runsKey) _runsGen++;
+    _runsKey = k;
+  }
+
+  /// 테스트용: 싱글턴에 남은 기준값을 지운다
+  @visibleForTesting
+  void resetForTest() {
+    stop();
+    s = null;
+    runs = [];
+    error = null;
+    _tick = 0;
+    _running = null;
+    _runsKey = null;
   }
 
   int _n(String k) => (s?[k] as num?)?.toInt() ?? 0;
