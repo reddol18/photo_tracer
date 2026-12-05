@@ -69,6 +69,7 @@ class Fake(private val ctx: Context) {
 
     /** 문턱 고르기용: 카메라 정보 없는 사진의 id·점수만 앱 폴더에 (사진·이름은 안 쓴다) */
     private fun export() {
+        if (!Dev.enabled) return // 릴리스: 판정 점수는 DB에만
         val dir = ctx.getExternalFilesDir(null) ?: return
         File(dir, "fake_scores.csv").bufferedWriter().use { out ->
             out.write("id,cap,person\n")

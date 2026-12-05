@@ -125,6 +125,7 @@ class Indexer(
      * debug_crops/<id>_<n>.png 로 쓰고 txt를 지운다. info.txt: 비트맵 형식, 랜드마크 5점이 다 있었나, 상자
      */
     private fun debugCrops() {
+        if (!Dev.enabled) return // 릴리스: 얼굴 조각을 파일로 남기지 않는다
         val dir = ctx.getExternalFilesDir(null) ?: return
         val list = File(dir, "debug_crops.txt").takeIf { it.exists() } ?: return
         val out = File(dir, "debug_crops").apply { mkdirs() }

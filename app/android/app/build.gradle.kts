@@ -41,6 +41,11 @@ android {
         versionName = flutter.versionName
     }
 
+    // BuildConfig.DEBUG: 개발용 파일 쓰기를 릴리스에서 막는 판정(Dev.kt)
+    buildFeatures {
+        buildConfig = true
+    }
+
     // 모델은 첫 실행 때 앱 폴더로 복사해 ONNX Runtime에 경로로 넘긴다. 압축하지 않아야 복사가 빠르다
     androidResources {
         noCompress += listOf("onnx")

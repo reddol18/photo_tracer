@@ -367,6 +367,7 @@ class Search(private val ctx: Context) {
      * 기억해 둔 선택과 사용자의 성별 설정은 쓰지도 바꾸지도 않는다. id와 관계 낱말만 나간다. 정리 화면을 열 때(scan) 확인한다.
      */
     fun debugPeople() {
+        if (!Dev.enabled) return
         val dir = ctx.getExternalFilesDir(null) ?: return
         val list = File(dir, "people_eval.txt").takeIf { it.exists() } ?: return
         val queries = list.readLines().filter { it.isNotBlank() }
@@ -525,6 +526,7 @@ class Search(private val ctx: Context) {
      * 사진 번호와 점수만 나간다(벡터·사진은 폰 밖으로 안 나감). 정리 화면을 열 때(scan) 확인한다.
      */
     fun debugEval() {
+        if (!Dev.enabled) return
         val dir = ctx.getExternalFilesDir(null) ?: return
         val list = File(dir, "search_eval.txt").takeIf { it.exists() } ?: return
         val queries = list.readLines().filter { it.isNotBlank() }
@@ -571,6 +573,7 @@ class Search(private val ctx: Context) {
      *   picks 없음, 오늘 기준. 사진 번호만 나간다. 정리 화면을 열 때(scan) 확인한다.
      */
     fun debugAB() {
+        if (!Dev.enabled) return
         val dir = ctx.getExternalFilesDir(null) ?: return
         val list = File(dir, "search_ab.txt").takeIf { it.exists() } ?: return
         val queries = list.readLines().filter { it.isNotBlank() }
@@ -593,6 +596,8 @@ class Search(private val ctx: Context) {
      * 폰에서 토큰·벡터로 바꿔 앱 폴더에 query_vectors_<ms>.json 으로 쓴다. PC에서 poc/app_assets.py compare 로 비교.
      */
     fun exportQueryVectors(): String {
+        // 릴리스: 화면 버튼도 숨겨져 있다(settings.dart dev). 채널로 불려도 모델을 올리거나 파일을 쓰지 않고 오류로 돌려준다
+        check(Dev.enabled) { "릴리스 빌드에서는 검색어 벡터를 내보내지 않음" }
         val hex = ctx.assets.open("debug/queries.txt").bufferedReader().readLines().toMutableList()
         val dir = ctx.getExternalFilesDir(null)!!
         File(dir, "queries_private.txt").takeIf { it.exists() }?.let { hex += it.readLines() }

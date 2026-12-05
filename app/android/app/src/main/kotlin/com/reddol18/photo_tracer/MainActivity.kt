@@ -117,12 +117,15 @@ class MainActivity : FlutterActivity() {
                 }
                 "scan" -> {
                     if (photosGranted()) { if (IndexWorker.nightOn(this)) IndexWorker.scheduleNight(this); IndexWorker.scanNow(this) }
-                    worker.execute { try { Search(this).debugEval() } catch (e: Exception) { Log.w("PhotoTracer", "search_eval 실패: $e") } }
-                    worker.execute { try { Search(this).debugAB() } catch (e: Exception) { Log.w("PhotoTracer", "search_ab 실패: $e") } }
-                    worker.execute { try { Search(this).debugPeople() } catch (e: Exception) { Log.w("PhotoTracer", "people_eval 실패: $e") } }
-                    clusterer.execute { try { People(this).debugEval() } catch (e: Exception) { Log.w("PhotoTracer", "cluster_eval 실패: $e") } }
-                    clusterer.execute { try { Who(this).debugSmall() } catch (e: Exception) { Log.w("PhotoTracer", "small_eval 실패: $e") } }
-                    clusterer.execute { try { Who(this).debugFaceCrops() } catch (e: Exception) { Log.w("PhotoTracer", "face_crops 실패: $e") } }
+                    // 개발용 평가(앱 폴더에 트리거 txt를 넣었을 때만 파일을 쓴다). 릴리스는 부르지도 않고, 함수 안에서도 한 번 더 막는다(Dev)
+                    if (Dev.enabled) {
+                        worker.execute { try { Search(this).debugEval() } catch (e: Exception) { Log.w("PhotoTracer", "search_eval 실패: $e") } }
+                        worker.execute { try { Search(this).debugAB() } catch (e: Exception) { Log.w("PhotoTracer", "search_ab 실패: $e") } }
+                        worker.execute { try { Search(this).debugPeople() } catch (e: Exception) { Log.w("PhotoTracer", "people_eval 실패: $e") } }
+                        clusterer.execute { try { People(this).debugEval() } catch (e: Exception) { Log.w("PhotoTracer", "cluster_eval 실패: $e") } }
+                        clusterer.execute { try { Who(this).debugSmall() } catch (e: Exception) { Log.w("PhotoTracer", "small_eval 실패: $e") } }
+                        clusterer.execute { try { Who(this).debugFaceCrops() } catch (e: Exception) { Log.w("PhotoTracer", "face_crops 실패: $e") } }
+                    }
                     result.success(null)
                 }
                 "setNight" -> { IndexWorker.setNight(this, call.argument<Boolean>("on") == true); result.success(null) }

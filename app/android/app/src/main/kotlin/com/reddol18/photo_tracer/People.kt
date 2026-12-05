@@ -181,6 +181,7 @@ class People(private val ctx: Context) {
      *   refine_T_mN: + 검출 해상도에서 짧은 변 N픽셀 미만 얼굴은 묶지 않음(-1)
      */
     fun debugEval() {
+        if (!Dev.enabled) return
         val dir = ctx.getExternalFilesDir(null) ?: return
         val trigger = File(dir, "cluster_eval.txt").takeIf { it.exists() } ?: return
         trigger.delete() // 도중에 죽어도 다시 돌지 않게 먼저 지운다

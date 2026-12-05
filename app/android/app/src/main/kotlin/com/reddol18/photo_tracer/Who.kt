@@ -316,6 +316,7 @@ class Who(private val ctx: Context) {
      * 연예인·AI 그림이 왜 붙었나(판정을 빠져나갔나, 어느 정답과 닮았나)를 PC에서 썸네일과 맞춰 본다(poc/who_found.py).
      */
     private fun exportFound() {
+        if (!Dev.enabled) return // 릴리스: 점검용 CSV를 남기지 않는다(assignAll이 늘 부른다)
         val dir = ctx.getExternalFilesDir(null) ?: return
         val refs = HashMap<Long, ArrayList<Triple<Long, Long, FloatArray>>>() // 인물 → (정답 얼굴, 사진, 벡터)
         db.readableDatabase.rawQuery("""SELECT m.person, f.id, f.photo_id, f.v FROM face_marks m JOIN faces f ON f.id = m.face_id
@@ -371,6 +372,7 @@ class Who(private val ctx: Context) {
      * 그리고 지금 '찾음'·'확인 필요' 얼굴의 크기 분포를 small_found.csv로. 번호와 점수만 나간다. 정리 화면을 열 때(scan) 확인한다.
      */
     fun debugSmall() {
+        if (!Dev.enabled) return
         val dir = ctx.getExternalFilesDir(null) ?: return
         val trigger = File(dir, "small_eval.txt").takeIf { it.exists() } ?: return
         trigger.delete()
@@ -443,6 +445,7 @@ class Who(private val ctx: Context) {
      * 가족 얼굴이라 PC의 eval_data(공개 안 함)에만 둔다. 정리 화면을 열 때(scan) 확인한다.
      */
     fun debugFaceCrops() {
+        if (!Dev.enabled) return // 릴리스: 얼굴 조각을 파일로 남기지 않는다
         val dir = ctx.getExternalFilesDir(null) ?: return
         val list = File(dir, "face_crops.txt").takeIf { it.exists() } ?: return
         val out = File(dir, "face_crops").apply { mkdirs() }
