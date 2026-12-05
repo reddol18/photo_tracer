@@ -12,8 +12,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 원본 사진(MediaStore)은 읽지도 쓰지도 않는다 — 앱 DB와 앱 전용 파일·설정만 다룬다.
  *
  * 지움: runs 밖의 모든 테이블(photos·vectors·faces·people·face_marks·segments, 앞으로 생길 분석 테이블도),
- *   분석 상태 prefs(묶기 기록, 구간 지문, 검색 인물 풀이 기억), 앱 폴더의 분석 결과 파일(개발용 CSV·얼굴 조각 등).
- * 남김: runs(정리 기록 — 지운 뒤 처리량 시험에 쓴다), 앱 설정 prefs(settings·ui 전부, 검색의 성별·칩 안내 봄),
+ *   분석 상태 prefs(묶기 기록, 구간 지문, 검색 인물 풀이 기억), 최근 검색어(ui의 recent — 인물 이름이 들 수 있다),
+ *   앱 폴더의 분석 결과 파일(개발용 CSV·얼굴 조각 등).
+ * 남김: runs(정리 기록 — 지운 뒤 처리량 시험에 쓴다), 앱 설정 prefs(settings 전부, ui의 색·모드·처음 안내·얼굴 보기,
+ *   검색의 성별·칩 안내 봄),
  *   모델 파일(files/models: assets에서 꺼낸 사본, 분석 결과가 아니다).
  * 테이블은 DELETE로 비운다(DB 파일은 그대로): sqlite_sequence가 남아 새 얼굴·인물 번호가 옛 번호와 겹치지 않는다 —
  *   화면에 남은 얼굴 썸네일 캐시·검색 인물 기억이 새 얼굴·인물을 옛 것으로 잘못 보지 않는다.
@@ -33,8 +35,10 @@ object Wipe {
     /** 남길 테이블. 나머지는 모두 분석에서 나온 것으로 보고 비운다 */
     val KEEP_TABLES = setOf("runs")
 
-    /** 분석 상태를 둔 prefs 파일. settings(밤 정리 스위치·인물 규칙 판)와 ui(색·모드·처음 안내·얼굴 보기·최근 검색어)는 건드리지 않는다 */
-    val PREF_FILES = listOf("clusters", "segments", "search_picks")
+    /** 지울 키가 든 prefs 파일. settings(밤 정리 스위치·인물 규칙 판)는 건드리지 않고, ui는 최근 검색어만 지운다 */
+    val PREF_FILES = listOf("clusters", "segments", "search_picks", "ui")
+    /** ui 안에서 지울 키: 최근 검색어(MainActivity setPref 'recent', 줄바꿈으로 이은 글). 색·모드·처음 안내·얼굴 보기는 남긴다 */
+    private val UI_ANALYSIS = setOf("recent")
     /** 판 번호: 지우지 않고 올린다 — 화면이 바뀐 것을 알고 다시 읽는다(#29·#31) */
     const val GEN = "gen"
     /** search_picks 안의 설정: 나의 성별, 인물 칩 안내를 봤는지 */
@@ -53,6 +57,7 @@ object Wipe {
     fun prefKeysToRemove(file: String, keys: Collection<String>): Set<String> = when (file) {
         "clusters", "segments" -> keys.filter { it != GEN }.toSet()
         "search_picks" -> keys.filter { it !in SEARCH_SETTINGS }.toSet()
+        "ui" -> keys.filter { it in UI_ANALYSIS }.toSet()
         else -> emptySet()
     }
 

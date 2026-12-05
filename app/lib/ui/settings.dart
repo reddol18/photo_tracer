@@ -181,6 +181,7 @@ Future<void> wipeAnalysis(BuildContext context) async {
     mergedPeople.clear();
     peopleVersion.value++;
     segmentsVersion.value++;
+    recentVersion.value++; // 최근 검색어도 지웠다: 검색 화면이 다시 읽는다
     Status.i.refresh();
   }
   messenger?.showSnackBar(SnackBar(
@@ -233,7 +234,7 @@ class _WipeDialogState extends State<WipeDialog> {
       title: const Text('분석 결과를 지울까요?'),
       content: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          item('지워지는 것: 얼굴·장면 분석, 인물 이름·관계·나이 정보, 인물 묶기 수정'),
+          item('지워지는 것: 얼굴·장면 분석, 인물 이름·관계·나이 정보, 인물 묶기 수정, 최근 검색어'),
           item('원본 사진은 그대로예요. 앱 설정과 정리 기록도 남아요.'),
           item('충전 중인 밤에 처음부터 다시 정리해요. 사진이 많으면 며칠 밤 걸릴 수 있어요.'),
         ]),
@@ -276,9 +277,13 @@ class PrivacyPage extends StatelessWidget {
   }
 }
 
-/// 진단 정보: 정리 기록(밤 작업마다 한 줄), 인물 찾기에서 뺀 이미지, 시험용 지금 시작 — 문제를 알릴 때 보는 곳
+/// 진단 정보: 정리 기록(밤 작업마다 한 줄), 인물 찾기에서 뺀 이미지, 시험용 지금 시작 — 문제를 알릴 때 보는 곳.
+/// 시험용 지금 시작·멈춤과 개발용 내보내기는 릴리스에서 숨긴다(#42). Kotlin 채널 쪽은 그대로 둔다
 class DiagnosticsPage extends StatefulWidget {
-  const DiagnosticsPage({super.key});
+  const DiagnosticsPage({super.key, this.dev = !kReleaseMode});
+
+  /// 개발용 항목을 보이나(릴리스 빌드면 false). 시험에서 릴리스 화면을 보려고 바꿀 수 있다
+  final bool dev;
 
   @override
   State<DiagnosticsPage> createState() => _DiagnosticsPageState();
@@ -368,28 +373,31 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 fakeTile(2, '만든 이미지', 'AI 그림, 연예인·광고 사진 등'),
               ]),
             ),
-            const SizedBox(height: 8),
-            ListenableBuilder(
-              listenable: Status.i,
-              builder: (context, _) {
-                final st = Status.i;
-                return Row(children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: st.permission && !st.running && !st.scanning
-                          ? () async { await channel.invokeMethod('startNow'); Status.i.refresh(); }
-                          : null,
-                      child: const Text('지금 정리 시작 (충전 없이)'),
+            // 시험용(충전 없이 정리·멈춤): 개발 빌드에서만
+            if (widget.dev) ...[
+              const SizedBox(height: 8),
+              ListenableBuilder(
+                listenable: Status.i,
+                builder: (context, _) {
+                  final st = Status.i;
+                  return Row(children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: st.permission && !st.running && !st.scanning
+                            ? () async { await channel.invokeMethod('startNow'); Status.i.refresh(); }
+                            : null,
+                        child: const Text('지금 정리 시작 (충전 없이)'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
-                    onPressed: st.running ? () async { await channel.invokeMethod('stopNow'); Status.i.refresh(); } : null,
-                    child: const Text('멈춤'),
-                  ),
-                ]);
-              },
-            ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: st.running ? () async { await channel.invokeMethod('stopNow'); Status.i.refresh(); } : null,
+                      child: const Text('멈춤'),
+                    ),
+                  ]);
+                },
+              ),
+            ],
             const SectionLabel('정리 기록'),
             if (runs.isEmpty) const Text('아직 기록이 없어요.'),
             for (final r in runs)
@@ -404,20 +412,22 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                   ),
                 ),
               ),
-            const SectionLabel('개발용'),
-            OutlinedButton(
-              onPressed: () async {
-                setState(() => exported = '만드는 중…');
-                try {
-                  final path = await channel.invokeMethod('exportQueryVectors');
-                  setState(() => exported = '$path');
-                } catch (e) {
-                  setState(() => exported = '$e');
-                }
-              },
-              child: const Text('검색어 벡터 내보내기 (PC와 비교)'),
-            ),
-            if (exported != null) SelectableText(exported!),
+            if (widget.dev) ...[
+              const SectionLabel('개발용'),
+              OutlinedButton(
+                onPressed: () async {
+                  setState(() => exported = '만드는 중…');
+                  try {
+                    final path = await channel.invokeMethod('exportQueryVectors');
+                    setState(() => exported = '$path');
+                  } catch (e) {
+                    setState(() => exported = '$e');
+                  }
+                },
+                child: const Text('검색어 벡터 내보내기 (PC와 비교)'),
+              ),
+              if (exported != null) SelectableText(exported!),
+            ],
           ]),
         ),
       );

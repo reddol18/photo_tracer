@@ -33,7 +33,7 @@ part of '../main.dart';
   return (icon: Icons.nightlight_outlined, title: '충전기를 꽂으면 시작해요', body: '정리는 충전 중일 때만 해요. 오늘 밤 자기 전에 충전기를 꽂아 두세요.');
 }
 
-/// "약 3일 밤 남음" — 지난 밤 처리량을 모르면 첫날 안내
+/// "약 3일 밤 남음" — 정리 속도를 아직 모르면 첫날 안내(#44: 속도 × 하룻밤 작업 시간으로 잡는다)
 String etaText(Status st) {
   if (st.allDone) return '완료';
   if (!st.nightOn && !st.running) return '자동 정리를 켜면 이어서 해요';

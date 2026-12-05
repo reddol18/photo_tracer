@@ -232,27 +232,55 @@ class Status extends ChangeNotifier {
   /// 아직 아무것도 정리하지 않음(첫날)
   bool get untouched => ready && _n('faces_done') == 0 && _n('vec_done') == 0;
 
-  /// 지난 밤 작업들로 본 하룻밤 처리량(사진+장면). 다 끝까지 돈 밤 작업이 없으면 null
-  int? get perNight {
-    final nights = runs.where((r) => r['mode'] == 'night' && r['end'] != null && ((r['photos'] as num? ?? 0) + (r['vectors'] as num? ?? 0)) > 0).take(5).toList();
-    if (nights.isEmpty) return null;
-    // 같은 날 밤에 여러 번 깨어난 작업은 하루로 묶는다(15분마다 이어 하기 때문)
-    final byNight = <int, int>{};
-    for (final r in nights) {
-      final d = DateTime.fromMillisecondsSinceEpoch((r['start'] as num).toInt()).subtract(const Duration(hours: 12));
-      final key = d.year * 10000 + d.month * 100 + d.day;
-      byNight.update(key, (v) => v + ((r['photos'] as num? ?? 0) + (r['vectors'] as num? ?? 0)).toInt(),
-          ifAbsent: () => ((r['photos'] as num? ?? 0) + (r['vectors'] as num? ?? 0)).toInt());
-    }
-    return byNight.values.reduce((a, b) => a + b) ~/ byNight.length;
-  }
+  /// 하룻밤 처리 능력(사진+장면 단위). 기록이 없으면 null
+  int? get perNight => nightCapacity(runs);
 
   /// 남은 밤 수. 처리량을 아직 모르면 null
-  int? get nightsLeft {
-    final p = perNight;
-    if (p == null || p == 0) return null;
-    return ((total - done) / p).ceil().clamp(1, 999);
+  int? get nightsLeft => nightsFor(runs, total - done);
+}
+
+// ───────────────────────────── 남은 밤 추정 (#44)
+
+/// 하룻밤에 정리하는 데 쓴다고 보는 시간(분): 충전 6시간 × 10/15 = 240분.
+/// 밤 정리는 15분 주기로 깨어나 시스템이 멈추는 약 10분까지 돈다(IndexWorker: 주기 15분, NIGHT_SLICE_END)
+const nightWorkMinutes = 6 * 60 * 10 ~/ 15;
+
+/// 정리에 실제로 쓴 시간 1분당 처리량(사진+장면 단위). 처리한 일이 있는 night·now 기록이 없으면 null.
+/// 기록마다 장당 얼굴·장면 시간(face_ms·vec_ms, 중앙값)으로 일한 시간 = 사진 × 얼굴 + 장면 × 장면 시간을 잡는다 —
+/// 시작~끝 시각을 쓰면 기다린 시간(폰 사용 중 대기, 식히기 쉼)이 섞여, 몇 장 하고 끝난 조각이 속도를 크게 낮춘다.
+/// 최근 10개를 모아 (단위 합) / (일한 시간 합)
+double? workRate(List<Map<String, dynamic>> runs) {
+  var units = 0.0, ms = 0.0;
+  var n = 0;
+  for (final r in runs) {
+    if (n >= 10) break;
+    if (r['mode'] != 'night' && r['mode'] != 'now') continue;
+    final p = (r['photos'] as num? ?? 0).toDouble(), v = (r['vectors'] as num? ?? 0).toDouble();
+    final t = p * (r['face_ms'] as num? ?? 0) + v * (r['vec_ms'] as num? ?? 0);
+    if (p + v <= 0 || t <= 0) continue; // 처리한 일이 없거나 장당 시간이 없는 기록
+    units += p + v;
+    ms += t;
+    n++;
   }
+  return n == 0 ? null : units / (ms / 60000);
+}
+
+/// 장당 시간 합으로 잰 속도에 곱하는 실측 보정: 디코드·DB 쓰기·조각 시작 모델 로딩 등 재지 않는 시간.
+/// S8 12-04 정상 조각 9개(약 82분)에서 약 791단위 → 분당 8.5~9.6단위, 장당 시간 이론값은 분당 약 11.4 → 0.7~0.8배
+const workOverhead = 0.7;
+
+/// 하룻밤 능력 = 속도 × [workOverhead] × [nightWorkMinutes]
+int? nightCapacity(List<Map<String, dynamic>> runs) {
+  final r = workRate(runs);
+  // 0.7의 부동소수 오차로 2016이 2015.999…가 되지 않게 아주 작은 값을 더해 내린다
+  return r == null ? null : (r * workOverhead * nightWorkMinutes + 1e-9).floor();
+}
+
+/// 남은 일(단위)에 드는 밤 수(올림, 1~999). 속도를 아직 모르면 null
+int? nightsFor(List<Map<String, dynamic>> runs, int left) {
+  final c = nightCapacity(runs);
+  if (c == null || c <= 0) return null;
+  return (left / c).ceil().clamp(1, 999);
 }
 
 // ───────────────────────────── 글자 모양
@@ -318,6 +346,9 @@ Map<String, Object?> momentKey(Object? id, Object? photo, Object? start, Object?
 
 /// 구간 판 번호(#31): 스캔이 순간(구간)을 다시 만들어 바뀌면 Status가 올린다. 홈 순간·순간 사진 목록이 다시 읽는다
 final segmentsVersion = ValueNotifier<int>(0);
+
+/// 최근 검색어 판 번호(#42 후속): 분석 결과 지우기가 최근 검색어(ui prefs 'recent')를 지우면 올린다. 검색 화면이 다시 읽는다
+final recentVersion = ValueNotifier<int>(0);
 
 /// 합친 인물의 대응(#34): 옛 id → 남은 id. Kotlin Who.merge는 ids의 첫 인물로 모으고 나머지를 지운다.
 /// changePeople('whoMerge')가 성공하면 채운다. 검색에서 고른 인물을 남은 인물로 바꿀 때 쓴다(앱을 끄면 비워진다)

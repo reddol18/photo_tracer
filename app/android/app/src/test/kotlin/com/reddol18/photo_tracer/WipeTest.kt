@@ -28,9 +28,13 @@ class WipeTest {
 
     @Test fun `앱 설정 prefs는 건드리지 않는다`() {
         assertEquals(emptySet<String>(), Wipe.prefKeysToRemove("settings", listOf("night", "who_rule")))
-        assertEquals(emptySet<String>(), Wipe.prefKeysToRemove("ui", listOf("accent", "mode", "onboarded", "faces", "recent")))
         assertFalse("settings" in Wipe.PREF_FILES)
-        assertFalse("ui" in Wipe.PREF_FILES)
+    }
+
+    @Test fun `화면 설정은 최근 검색어만 지우고 색·모드·처음 안내·얼굴 보기는 남긴다`() {
+        assertEquals(setOf("recent"), Wipe.prefKeysToRemove("ui", listOf("accent", "mode", "onboarded", "faces", "recent")))
+        assertEquals(emptySet<String>(), Wipe.prefKeysToRemove("ui", listOf("accent", "mode", "onboarded", "faces")))
+        assertTrue("ui" in Wipe.PREF_FILES)
     }
 
     @Test fun `앱 폴더의 분석 결과 파일만 지운다`() {

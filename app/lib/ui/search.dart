@@ -48,10 +48,9 @@ class _SearchPageState extends State<SearchPage> {
     super.initState();
     peopleVersion.addListener(settle.call); // 다른 곳에서 인물을 바꾸면 이름·얼굴을 새로(#27). 잠깐 모아서(#29)
     segmentsVersion.addListener(segSettle.call); // 갤러리에서 사진을 지우면 떠 있는 결과에서 사라진 칸을 뺀다(#37)
+    recentVersion.addListener(loadRecent); // 분석 결과 지우기가 최근 검색어를 지우면 다시 읽는다(#42 후속)
     onPeople();
-    pref('recent').then((r) {
-      if (mounted && r != null && r.isNotEmpty) setState(() => recent = r.split('\n'));
-    }).catchError((_) {});
+    loadRecent();
     if (kDebugMode) {
       SearchPage.debugQuery.addListener(onDebugQuery);
       onDebugQuery();
@@ -63,6 +62,7 @@ class _SearchPageState extends State<SearchPage> {
     SearchPage.debugQuery.removeListener(onDebugQuery);
     peopleVersion.removeListener(settle.call);
     segmentsVersion.removeListener(segSettle.call);
+    recentVersion.removeListener(loadRecent);
     settle.cancel();
     segSettle.cancel();
     super.dispose();
@@ -182,6 +182,13 @@ class _SearchPageState extends State<SearchPage> {
     }
     SearchPage.debugQuery.value = null;
     run(q);
+  }
+
+  /// 최근 검색어를 저장된 값(ui prefs 'recent')으로. 비었으면 목록도 비운다
+  void loadRecent() {
+    pref('recent').then((r) {
+      if (mounted) setState(() => recent = r == null || r.isEmpty ? [] : r.split('\n'));
+    }).catchError((_) {});
   }
 
   Future<void> remember(String q) async {
