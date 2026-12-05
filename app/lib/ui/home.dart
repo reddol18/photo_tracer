@@ -495,7 +495,7 @@ class _HomePageState extends State<HomePage> {
                         : person != null
                             ? '아직 이 사람이 나온 순간을 찾지 못했어요.\n정리가 진행되면 늘어나요.'
                             : Status.i.scanning
-                                ? '사진 목록을 읽고 있어요…'
+                                ? '${Status.i.scanTitle}\n앱을 나가면 잠시 멈췄다가, 다시 열면 이어서 읽어요.'
                                 : Status.i.permission
                                     ? '아직 사진이 없어요.'
                                     : '사진 보기를 허용하면 여기에 순간들이 나와요.',

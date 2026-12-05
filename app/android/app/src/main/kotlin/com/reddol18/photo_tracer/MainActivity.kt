@@ -63,7 +63,7 @@ class MainActivity : FlutterActivity() {
         add(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE)
         // 위치 가리기가 29부터라 28에는 이 권한이 없다. 사진 권한은 [0] 그대로 (#26)
         if (Build.VERSION.SDK_INT >= 29) add(Manifest.permission.ACCESS_MEDIA_LOCATION)
-        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        // 알림은 묻지 않는다: 앱이 보내는 알림이 없다(포그라운드 서비스·진행 알림을 뺐다, #45)
     }
 
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
@@ -279,7 +279,6 @@ class MainActivity : FlutterActivity() {
         val n = { sql: String -> db.count(sql) }
         return mapOf(
             "photos_permission" to photosGranted(),
-            "notifications" to (Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)),
             "battery_exempt" to pm.isIgnoringBatteryOptimizations(packageName),
             // 제조사 안내는 화면(lib/vendors.dart)이 둘 다 보고 고른다 (예: 예전 Honor는 HUAWEI/HONOR)
             "manufacturer" to Build.MANUFACTURER,

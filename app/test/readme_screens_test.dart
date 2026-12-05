@@ -70,7 +70,7 @@ const people = [
 ];
 
 Map<String, dynamic> status = {
-  'photos_permission': true, 'notifications': true, 'battery_exempt': true, 'manufacturer': 'Google',
+  'photos_permission': true, 'battery_exempt': true, 'manufacturer': 'Google',
   'running': true, 'rest_why': '배터리 42.0℃', 'rest_left': 420, 'night_on': true, 'scan_phase': null, 'scan_done': 0, 'scan_total': 0,
   'photos': 9354, 'failed': 0, 'faces_done': 3120, 'segments': 812,
   'vec_needed': 1200, 'vec_done': 400, 'faces': 5021, 'reface_needed': 0, 'reface_done': 0, 'persons': 12,

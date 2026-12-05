@@ -11,7 +11,7 @@ import 'package:photo_tracer/main.dart';
 final day = DateTime(2026, 10, 12, 15, 24).millisecondsSinceEpoch;
 
 Map<String, dynamic> status({bool untouched = false, bool running = false, String? rest}) => {
-      'photos_permission': true, 'notifications': true, 'battery_exempt': false, 'manufacturer': 'Xiaomi',
+      'photos_permission': true, 'battery_exempt': false, 'manufacturer': 'Xiaomi',
       'running': running, 'rest_why': rest, 'rest_left': 300, 'night_on': true, 'scan_phase': null, 'scan_done': 0, 'scan_total': 0,
       'photos': 9354, 'failed': 3, 'faces_done': untouched ? 0 : 3120, 'segments': 812,
       'vec_needed': 1200, 'vec_done': untouched ? 0 : 400, 'faces': 5021, 'reface_needed': 0, 'reface_done': 0, 'persons': 12,
@@ -352,6 +352,50 @@ void main() {
     await t.runAsync(() => Status.i.refresh());
     await show(t, const NightPage());
     expect(find.text('폰이 따뜻해서 잠시 쉬는 중이에요'), findsOneWidget);
+    await cleanup(t);
+  });
+
+  // ───── 사진 목록 읽기 진행(#45): 읽은 장 / 전체 장과 실제 비율 막대
+  double? barValue(WidgetTester t) => t.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator).first).value;
+
+  testWidgets('정리 상태: 사진 목록을 읽는 동안 읽은 장 수와 전체 장 수, 비율 막대', (t) async {
+    scenario['status'] = {...status(), 'scan_phase': '읽기', 'scan_done': 3200, 'scan_total': 10527};
+    await t.runAsync(() => Status.i.refresh());
+    await show(t, const NightPage());
+    expect(find.text('사진 목록을 읽고 있어요 · 3,200 / 10,527장'), findsOneWidget);
+    expect(find.text('앱을 나가면 잠시 멈췄다가, 다시 열면 이어서 읽어요.'), findsOneWidget);
+    expect(find.textContaining('다른 앱으로 가도'), findsNothing);
+    expect(barValue(t), closeTo(3200 / 10527, 1e-9));
+    expect(find.text('목록 30% 읽음'), findsOneWidget);
+    await cleanup(t);
+  });
+
+  testWidgets('정리 상태: 전체 장 수를 모르거나 순간을 나누는 단계면 움직이는 막대', (t) async {
+    scenario['status'] = {...status(), 'scan_phase': '읽기', 'scan_done': 0, 'scan_total': 0};
+    await t.runAsync(() => Status.i.refresh());
+    await show(t, const NightPage());
+    expect(find.text('사진 목록을 읽고 있어요'), findsOneWidget);
+    expect(barValue(t), isNull);
+    await cleanup(t);
+    scenario['status'] = {...status(), 'scan_phase': '구간', 'scan_done': 10527, 'scan_total': 10527};
+    await t.runAsync(() => Status.i.refresh());
+    await show(t, const NightPage());
+    expect(find.text('찍은 날짜와 장소로 순간을 나누고 있어요'), findsOneWidget);
+    expect(barValue(t), isNull);
+    expect(find.textContaining('정리됨'), findsOneWidget); // 비율이 없으니 정리 비율로 돌아온다
+    await cleanup(t);
+  });
+
+  testWidgets('홈: 순간이 아직 없을 때 상태 카드와 빈 화면에 읽는 진행 숫자', (t) async {
+    scenario['moments'] = <Map<String, dynamic>>[];
+    scenario['status'] = {...status(), 'scan_phase': '읽기', 'scan_done': 1500, 'scan_total': 2000};
+    await t.runAsync(() => Status.i.refresh());
+    await show(t, const Shell());
+    // 상태 카드 제목과 빈 화면 문구 둘 다
+    expect(find.text('사진 목록을 읽고 있어요 · 1,500 / 2,000장'), findsOneWidget);
+    expect(find.text('사진 목록을 읽고 있어요 · 1,500 / 2,000장\n앱을 나가면 잠시 멈췄다가, 다시 열면 이어서 읽어요.'), findsOneWidget);
+    expect(barValue(t), 0.75);
+    expect(find.textContaining(RegExp(r'^\d+%$')), findsNothing); // 읽는 동안은 정리 비율 숫자를 같이 두지 않는다
     await cleanup(t);
   });
 

@@ -226,7 +226,7 @@ class PermissionsList extends StatelessWidget {
                 ),
               );
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            item('1', '사진 보기 허용', '폰에 있는 사진을 읽어야 사람과 장면을 찾을 수 있어요. 정리하는 동안 진행 상황을 알림으로 보여 드려서 알림도 함께 여쭤봐요.',
+            item('1', '사진 보기 허용', '폰에 있는 사진을 읽어야 사람과 장면을 찾을 수 있어요. 정리가 얼마나 됐는지는 앱 화면에서 보여 드려요.',
                 st.permission, '사진 보기 허용하기', () async {
               await channel.invokeMethod('requestPermissions');
               Status.i.refresh(scan: true);

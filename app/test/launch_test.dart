@@ -15,7 +15,6 @@ Future<Object?> fake(MethodCall call) async {
     case 'status':
       return {
         'photos_permission': true,
-        'notifications': true,
         'battery_exempt': true,
         'manufacturer': 'Google',
         'running': false,

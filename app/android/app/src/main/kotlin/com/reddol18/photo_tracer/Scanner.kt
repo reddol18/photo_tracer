@@ -39,7 +39,7 @@ class Scanner(private val ctx: Context) {
         private val NAME_D = Regex("((?:19|20)\\d{2})-(\\d{2})-(\\d{2})")
         private val NAME_MS = Regex("(?<!\\d)(1[3-7]\\d{11})(?!\\d)")
 
-        /** 스캔 진행 (화면·알림용). 한 번에 하나만 돈다 — 겹쳐 부르면 앞의 스캔이 끝난 뒤 새 사진만 본다 */
+        /** 스캔 진행 (앱 화면이 status로 읽는다. 알림은 띄우지 않는다, #45). 한 번에 하나만 돈다 — 겹쳐 부르면 앞의 스캔이 끝난 뒤 새 사진만 본다 */
         @Volatile var phase: String? = null
         @Volatile var done = 0
         @Volatile var total = 0

@@ -8,7 +8,8 @@ part of '../main.dart';
     return (icon: Icons.photo_library_outlined, title: '사진 보기를 허용해 주세요', body: '사진을 읽을 수 있어야 정리할 수 있어요. 사진을 바꾸거나 지우지 않아요.');
   }
   if (st.scanning) {
-    return (icon: Icons.photo_library_outlined, title: '사진 목록을 읽고 있어요', body: '찍은 날짜와 장소로 순간을 나누는 중이에요. 다른 앱으로 가도 계속돼요.');
+    // 포그라운드 서비스 없이 읽는다(#45): 앱을 나가면 시스템이 멈출 수 있고, 다시 열면 이어서 읽는다
+    return (icon: Icons.photo_library_outlined, title: st.scanTitle, body: '앱을 나가면 잠시 멈췄다가, 다시 열면 이어서 읽어요.');
   }
   if (st.running) {
     final why = st.restWhy;
@@ -65,10 +66,11 @@ class NightBanner extends StatelessWidget {
                       Icon(s.icon, size: 18, color: cs.primary),
                       const SizedBox(width: 8),
                       Expanded(child: Text(s.title, style: const TextStyle(fontWeight: FontWeight.w600))),
-                      Text('${(st.progress * 100).floor()}%', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+                      // 목록을 읽는 동안은 제목에 읽은 장 수가 있어 정리 비율을 같이 두지 않는다(막대와 숫자가 엇갈리지 않게)
+                      if (!st.scanning) Text('${(st.progress * 100).floor()}%', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
                     ]),
                     const SizedBox(height: 10),
-                    Bar(st.scanning ? null : st.progress),
+                    Bar(st.scanning ? st.scanProgress : st.progress),
                     const SizedBox(height: 8),
                     Text.rich(TextSpan(children: [
                       TextSpan(text: '정리된 사진부터 보여 드려요 · ${etaText(st)} · '),
@@ -203,10 +205,10 @@ class NightPage extends StatelessWidget {
                     const SizedBox(height: 14),
                     Text(s.body, style: const TextStyle(height: 1.55)),
                     const SizedBox(height: 16),
-                    Bar(st.scanning ? null : st.progress, height: 8),
+                    Bar(st.scanning ? st.scanProgress : st.progress, height: 8),
                     const SizedBox(height: 8),
                     Row(children: [
-                      Expanded(child: Text('${(st.progress * 100).floor()}% 정리됨', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant))),
+                      Expanded(child: Text(st.scanProgress != null ? '목록 ${(st.scanProgress! * 100).floor()}% 읽음' : '${(st.progress * 100).floor()}% 정리됨', style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant))),
                       Text(etaText(st), style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
                     ]),
                     if (!st.nightOn && !st.allDone) ...[

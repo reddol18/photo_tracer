@@ -1,17 +1,12 @@
 package com.reddol18.photo_tracer
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Context
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.util.Log
-import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
-import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -26,15 +21,13 @@ import java.util.concurrent.TimeUnit
  * 밤 정리(mode "night")는 포그라운드 서비스(FGS) 없이 돈다(#41, Play 정책: 저절로 도는 분석은 FGS 종류에 맞지 않는다).
  *   일반 작업이라 시스템이 약 10분 뒤 멈추고(시간 초과), 다음 15분 주기에 이어 한다 — Indexer가 한 장마다 DB에 쓰므로
  *   끊겨도 잃는 것은 많아야 한 장이다. 시간 초과는 정상적인 조각 끝이라 기록(runs.stop)에 그렇게 남긴다.
- *   FGS가 아니니 진행 알림도 띄우지 않는다(진행은 앱 화면에서 본다).
- * '지금 시작'(mode "now")과 갤러리 스캔(mode "scan")은 사용자가 시작한 작업이라 FGS(데이터 동기화 종류)로 올린다 —
- *   알림창에 진행률이 보인다. 못 띄우면 FGS 없이 돈다. 어느 쪽이었는지 기록(runs.note)에 남긴다.
+ * 갤러리 스캔(mode "scan")과 개발용 '지금 시작'(mode "now")도 FGS 없이 돈다(#45). 앱은 포그라운드 서비스를 쓰지 않는다.
+ *   스캔은 몇 초짜리라 FGS를 선언할 까닭이 없고, 앱을 나가 시스템이 멈추거나 얼려도(샤오미 GreezeManager)
+ *   앱을 다시 열 때나 밤 정리가 시작할 때 목록을 다시 읽어 이어진다.
+ * 어느 모드도 진행 알림을 띄우지 않는다 — FGS가 아닌 진행 알림은 작업이 끊기면 남거나 깜빡일 수 있다. 진행은 앱 화면(status)에서 본다.
  */
 class IndexWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     companion object {
-        const val CHANNEL = "index"
-        const val NOTE_ID = 1
-
         fun scheduleNight(ctx: Context) {
             val req = PeriodicWorkRequestBuilder<IndexWorker>(15, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiresCharging(true).build())
@@ -70,7 +63,7 @@ class IndexWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
             if (Indexer.isRunning()) Indexer.requestStop() else WorkManager.getInstance(ctx).cancelUniqueWork("now")
         }
 
-        /** 갤러리 스캔만. 앱 화면에서 돌리면 샤오미가 앱을 얼려(GreezeManager) 다른 앱으로 가면 멈춘다 — FGS로 올린다 */
+        /** 갤러리 스캔만. 앱을 나가면 멈출 수 있다(FGS 없음, #45) — 다시 열면 Status.start가 다시 걸어 이어 읽는다 */
         /** replace: 분석 결과를 지운 뒤(#42) — 지우는 동안 시작해 아무것도 안 하고 끝나 가는 스캔이 새 스캔을 막지 않게 바꿔 건다 */
         fun scanNow(ctx: Context, replace: Boolean = false) {
             val req = OneTimeWorkRequestBuilder<IndexWorker>().setInputData(workDataOf("mode" to "scan")).build()
@@ -90,78 +83,42 @@ class IndexWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
             return Result.success()
         }
         val night = mode == "night"
-        val note = if (night) StopNote.NIGHT_NOTE else try {
-            setForeground(foregroundInfo(0, 0))
-            "FGS dataSync"
-        } catch (e: Throwable) {
-            Log.w("PhotoTracer", "FGS를 띄우지 못함", e)
-            "FGS 못 띄움: ${e.javaClass.simpleName}"
-        }
-        var last = 0 to 0
-        val indexer = Indexer(applicationContext, mode, { isStopped }, { done, total ->
-            last = done to total
-            if (done % 10 == 0 || done == total) notify(done, total)
-        }) { why -> notify(last.first, last.second, if (why == null) "사진 정리 중" else "잠시 쉬는 중 ($why)") }
-        try {
-            // 멈추라는 신호가 오면 코루틴이 취소되어 이 블록 뒤는 돌지 않는다 — 멈춘 이유는 블록 안에서 남긴다
-            withContext(Dispatchers.IO) {
-                val changed = Scanner(applicationContext).scan { done, total -> notify(done, total, "갤러리 읽는 중") }
-                if (mode == "scan") return@withContext
-                // 다 끝난 뒤에도 충전 중이면 15분마다 깨어난다 — 새 사진이 없으면 기록을 남기지 않고 끝낸다.
-                // 지워진 사진만 있으면 얼굴이 빠졌으니 인물만 다시 묶는다
-                if (night && !indexer.hasWork()) {
-                    if (changed > 0) { People(applicationContext).cluster(); Who(applicationContext).assignAll(); People.changed(applicationContext) }
-                    Log.i("PhotoTracer", "밤 작업: 할 일 없음 (바뀐 사진 $changed)")
-                    return@withContext
-                }
-                // 앞 조각이 멈춘 뒤 프로세스가 얼었다가 지금 깨어나 아직 마무리 중일 수 있다(한 장 안에 끝난다) — 잠깐 기다린다
-                if (night) {
-                    var waited = 0
-                    while (Indexer.runningMode == "night" && waited < 30 && !isStopped) { Thread.sleep(1_000); waited++ }
-                }
-                val stop = indexer.run(note)
-                if (isStopped && stop != Indexer.USER_STOP && Build.VERSION.SDK_INT >= 31) indexer.stoppedBy(StopNote.of(mode, stopReason))
-                Log.i("PhotoTracer", "밤 작업 끝($mode): $stop")
+        val note = StopNote.note(mode)
+        // 진행은 Indexer·Scanner의 상태 값으로 앱 화면이 읽는다 — 여기서 알릴 것이 없다
+        val indexer = Indexer(applicationContext, mode, { isStopped }, { _, _ -> })
+        // 멈추라는 신호가 오면 코루틴이 취소되어 이 블록 뒤는 돌지 않는다 — 멈춘 이유는 블록 안에서 남긴다
+        withContext(Dispatchers.IO) {
+            val changed = Scanner(applicationContext).scan()
+            if (mode == "scan") return@withContext
+            // 다 끝난 뒤에도 충전 중이면 15분마다 깨어난다 — 새 사진이 없으면 기록을 남기지 않고 끝낸다.
+            // 지워진 사진만 있으면 얼굴이 빠졌으니 인물만 다시 묶는다
+            if (night && !indexer.hasWork()) {
+                if (changed > 0) { People(applicationContext).cluster(); Who(applicationContext).assignAll(); People.changed(applicationContext) }
+                Log.i("PhotoTracer", "밤 작업: 할 일 없음 (바뀐 사진 $changed)")
+                return@withContext
             }
-        } finally {
-            // FGS 알림은 WorkManager가 거둔다(앱이 지우려 해도 FGS 알림은 남는다). FGS를 못 띄웠을 때 남은 진행 알림만 지운다
-            if (!night) try { applicationContext.getSystemService(NotificationManager::class.java).cancel(NOTE_ID) } catch (_: Exception) {}
+            // 앞 조각이 멈춘 뒤 프로세스가 얼었다가 지금 깨어나 아직 마무리 중일 수 있다(한 장 안에 끝난다) — 잠깐 기다린다
+            if (night) {
+                var waited = 0
+                while (Indexer.runningMode == "night" && waited < 30 && !isStopped) { Thread.sleep(1_000); waited++ }
+            }
+            val stop = indexer.run(note)
+            if (isStopped && stop != Indexer.USER_STOP && Build.VERSION.SDK_INT >= 31) indexer.stoppedBy(StopNote.of(mode, stopReason))
+            Log.i("PhotoTracer", "밤 작업 끝($mode): $stop")
         }
         return Result.success()
     }
-
-    /** 밤 정리는 FGS가 아니라 진행 알림을 띄우지 않는다 */
-    private fun notify(done: Int, total: Int, title: String = "사진 정리 중") {
-        if (mode == "night") return
-        val nm = applicationContext.getSystemService(NotificationManager::class.java)
-        try { nm.notify(NOTE_ID, notification(done, total, title)) } catch (_: SecurityException) {}
-    }
-
-    private fun notification(done: Int, total: Int, title: String = "사진 정리 중"): android.app.Notification {
-        val nm = applicationContext.getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "사진 정리", NotificationManager.IMPORTANCE_LOW))
-        }
-        return NotificationCompat.Builder(applicationContext, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_menu_gallery)
-            .setContentTitle(title)
-            .setContentText(if (total > 0) "%,d / %,d장".format(done, total) else "준비 중")
-            .setProgress(total, done, total == 0)
-            .setOngoing(true)
-            .setSilent(true)
-            .build()
-    }
-
-    private fun foregroundInfo(done: Int, total: Int): ForegroundInfo =
-        ForegroundInfo(NOTE_ID, notification(done, total), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-
-    override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo(0, 0)
 }
 
 /** 작업 기록(runs)에 남길 말. 안드로이드에 기대지 않아 단위 시험으로 본다 */
 object StopNote {
     /** 밤 정리의 runs.note */
     const val NIGHT_NOTE = "FGS 없음(조각 실행)"
+    /** 개발용 '지금 시작'의 runs.note — 앱은 포그라운드 서비스를 쓰지 않는다(#45) */
+    const val NOW_NOTE = "FGS 없음(지금 시작)"
+
+    /** 모드별 runs.note */
+    fun note(mode: String): String = if (mode == "night") NIGHT_NOTE else NOW_NOTE
     /** 밤 정리가 시간 초과로 멈췄을 때 — FGS 없는 일반 작업은 약 10분 뒤 멈추는 것이 정상이다 */
     const val NIGHT_SLICE_END = "10분 조각 끝, 다음 주기에 이어 함"
     /** WorkInfo.STOP_REASON_TIMEOUT */

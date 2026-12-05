@@ -135,7 +135,7 @@ class Status extends ChangeNotifier {
     _timer = null;
   }
 
-  // 스캔은 백그라운드 작업(알림이 뜨는 FGS)으로 맡기고, 화면은 진행만 읽어 온다
+  // 스캔은 WorkManager 작업으로 맡기고(포그라운드 서비스·알림 없음, #45), 화면은 진행만 읽어 온다
   Future<void> refresh({bool scan = false}) async {
     try {
       if (scan) await channel.invokeMethod('scan');
@@ -217,6 +217,22 @@ class Status extends ChangeNotifier {
   bool get running => s?['running'] == true;
   bool get nightOn => s?['night_on'] == true;
   bool get scanning => s?['scan_phase'] != null;
+
+  /// 갤러리 목록 읽기(Scanner.phase): '읽기'(한 장씩 목록을 본다) → '구간'(찍은 날짜·장소로 순간을 나눈다). 안 돌면 null
+  String? get scanPhase => s?['scan_phase'] as String?;
+  int get scanDone => _n('scan_done');
+  int get scanTotal => _n('scan_total');
+
+  /// 목록 읽기 막대 비율. 전체 장 수를 알고 '읽기' 단계일 때만, 아니면 null(움직이는 막대)
+  double? get scanProgress =>
+      scanPhase == '읽기' && scanTotal > 0 ? (scanDone / scanTotal).clamp(0.0, 1.0) : null;
+
+  /// 목록 읽기 한 줄: "사진 목록을 읽고 있어요 · 3,200 / 10,527장" / 순간 나누기 단계 / 전체를 아직 모르면 숫자 없이
+  String get scanTitle {
+    if (scanPhase == '구간') return '찍은 날짜와 장소로 순간을 나누고 있어요';
+    if (scanTotal > 0) return '사진 목록을 읽고 있어요 · ${fmtInt(scanDone.clamp(0, scanTotal))} / ${fmtInt(scanTotal)}장';
+    return '사진 목록을 읽고 있어요';
+  }
   String? get restWhy => s?['rest_why'] as String?;
   int get restLeftMin => _n('rest_left') ~/ 60 + 1;
   int get photos => _n('photos');
