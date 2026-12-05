@@ -4,13 +4,14 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>
-    <!-- 밤 작업: 포그라운드 서비스(진행률 알림). 15+는 미디어 처리, 14 이하는 데이터 동기화 종류 -->
+    <!-- '지금 시작'·갤러리 스캔(사용자가 시작한 작업): 포그라운드 서비스(진행률 알림), 데이터 동기화 종류.
+         밤 정리는 FGS 없이 돈다(#41) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!-- 배터리 최적화 예외를 이 앱만 바로 묻는 창. Play 정책상 제한된 권한이라 출시 전에 다시 본다 -->
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+    <!-- 앱은 네트워크를 쓰지 않는다. 라이브러리(ML Kit 사용 통계 전송, ONNX Runtime)가 넣는 인터넷 권한을 뺀다.
+         광고를 넣을 때 다시 본다(#40). ACCESS_NETWORK_STATE(WorkManager)는 그대로 둔다 -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>
 
     <application
         android:label="추억먹는하마"
@@ -41,7 +42,7 @@
         <!-- WorkManager가 띄우는 포그라운드 서비스에 종류를 붙인다 -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
-            android:foregroundServiceType="dataSync|mediaProcessing"
+            android:foregroundServiceType="dataSync"
             tools:node="merge"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

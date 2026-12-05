@@ -36,7 +36,15 @@ class Indexer(
         private const val SAME_FACE_IOU = 0.5f
         private val running = AtomicBoolean(false)
         private val userStop = AtomicBoolean(false)
-        fun isRunning() = running.get()
+        /** 분석 결과 지우기(#42)가 실행 자리를 잡고 있으면 true — 그때는 정리가 도는 것으로 보이지 않게 한다 */
+        @Volatile private var held = false
+        fun isRunning() = running.get() && !held
+
+        /** 분석 결과 지우기(#42): 도는 정리가 없으면 실행 자리를 잡는다(그동안 run은 '이미 실행 중'으로 끝난다). 잡았으면 true */
+        fun hold(): Boolean = running.compareAndSet(false, true).also { if (it) held = true }
+
+        /** hold로 잡은 자리를 놓는다 */
+        fun release() { held = false; running.set(false) }
         /** 도는 작업의 mode (안 돌면 null) */
         @Volatile var runningMode: String? = null
             private set
@@ -66,8 +74,11 @@ class Indexer(
 
     /** 반환: 멈춘 이유 */
     fun run(note: String): String {
+        if (Wipe.isActive()) return Wipe.BUSY // 분석 결과를 지우는 중(#42)
         if (!running.compareAndSet(false, true)) return "이미 실행 중"
         userStop.set(false)
+        // 위 확인과 자리 잡기 사이에 지우기가 시작됐으면 놓고 끝낸다. 그 뒤에 시작한 지우기는 멈춤 신호를 다시 보내 이 작업을 멈춘다
+        if (Wipe.isActive()) { running.set(false); return Wipe.BUSY }
         runningMode = mode
         runId = db.writableDatabase.insert("runs", null, ContentValues().apply {
             put("mode", mode); put("start", now()); put("last", now()); put("note", note)

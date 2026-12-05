@@ -1,7 +1,23 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// 업로드 키: app/android/key.properties (저장소에 올리지 않는다, docs/store/signing.md 참고)
+val keystorePropertiesFile = rootProject.file("key.properties")
+val keystoreProperties = Properties()
+val hasUploadKey = keystorePropertiesFile.exists()
+if (hasUploadKey) {
+    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+} else {
+    logger.warn(
+        "경고: app/android/key.properties가 없어 release를 debug 키로 서명합니다. " +
+            "이 빌드는 Play에 올릴 수 없습니다 (docs/store/signing.md)."
+    )
 }
 
 android {
@@ -35,10 +51,23 @@ android {
         jniLibs { excludes += listOf("lib/x86/**", "lib/x86_64/**", "lib/armeabi-v7a/**") }
     }
 
+    signingConfigs {
+        if (hasUploadKey) {
+            create("release") {
+                keyAlias = keystoreProperties["keyAlias"] as String
+                keyPassword = keystoreProperties["keyPassword"] as String
+                storeFile = file(keystoreProperties["storeFile"] as String)
+                storePassword = keystoreProperties["storePassword"] as String
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // 미니 앱은 adb로 직접 설치한다. Play에 올릴 때 서명 설정을 따로 만든다
-            signingConfig = signingConfigs.getByName("debug")
+            // key.properties가 있으면 업로드 키로 서명해 Play에 올린다. 없으면 debug 키로 서명해
+            // adb 설치·시험용으로만 쓴다(설정 단계에서 경고를 남긴다)
+            signingConfig = if (hasUploadKey) signingConfigs.getByName("release")
+                else signingConfigs.getByName("debug")
             // R8이 ONNX Runtime·ML Kit의 JNI/리플렉션 클래스를 지우지 않게 끈다
             isMinifyEnabled = false
             isShrinkResources = false

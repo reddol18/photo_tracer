@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val thumbs = Executors.newFixedThreadPool(4)
     private val clusterer = Executors.newSingleThreadExecutor() // 다시 묶는 동안에도 다른 화면 요청이 기다리지 않게
+    private val wiper = Executors.newSingleThreadExecutor() // 분석 결과 지우기(#42): 정리가 멈출 때까지 기다려도 화면 요청이 막히지 않게
     private val main = Handler(Looper.getMainLooper())
     private var permissionResult: MethodChannel.Result? = null
     private var channel: MethodChannel? = null
@@ -97,10 +98,10 @@ class MainActivity : FlutterActivity() {
                     requestPermissions(permissions.toTypedArray(), 1)
                 }
                 "openBatterySettings" -> {
-                    // 이 앱만 바로 묻는 창. 안 되면 전체 목록으로
-                    val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
-                    try { startActivity(direct) } catch (e: Exception) {
-                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    // 배터리 최적화 목록 화면(권한 불필요). 이 앱만 바로 묻는 창은 Play 정책상 제한된 권한이 필요해 쓰지 않는다(#41).
+                    // 목록 화면이 없는 기기면 앱 정보 화면으로
+                    try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (e: Exception) {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
                     }
                     result.success(null)
                 }
@@ -127,6 +128,11 @@ class MainActivity : FlutterActivity() {
                 "setNight" -> { IndexWorker.setNight(this, call.argument<Boolean>("on") == true); result.success(null) }
                 "startNow" -> { IndexWorker.startNow(this); result.success(null) }
                 "stopNow" -> { IndexWorker.stopNow(this); result.success(null) }
+                // 분석 결과 지우기(#42): 정리를 멈추고 분석 테이블·캐시를 비운 뒤 갤러리를 다시 읽는다(분석은 밤 정리·지금 시작이).
+                // 원본 사진은 건드리지 않는다. 반환 {ok, why?, photos, faces, vectors, people}
+                "wipeAnalysis" -> bg(wiper) {
+                    Wipe.run(this).also { if (it["ok"] == true && photosGranted()) IndexWorker.scanNow(this, replace = true) }
+                }
                 // picks: 사용자가 칩에서 바꾼 인물 풀이 {낱말: [인물 id]} (#5)
                 "search" -> bg {
                     val picks = call.argument<Map<String, List<Number>>>("picks")?.mapValues { (_, v) -> v.map { it.toLong() } } ?: emptyMap()

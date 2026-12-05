@@ -45,6 +45,9 @@ class Scanner(private val ctx: Context) {
         @Volatile var total = 0
         private val lock = Any()
 
+        /** 스캔과 겹치지 않게 block을 돌린다(분석 결과 지우기, #42) */
+        fun <T> locked(block: () -> T): T = synchronized(lock, block)
+
         /** 구간당 대표 사진 수: 1장 → 1, 2~3 → 1, 4~7 → 2, 8~15 → 3 … 최대 5 */
         fun reps(n: Int): Int = if (n <= 1) 1 else minOf(5, 31 - Integer.numberOfLeadingZeros(n)) // ⌊log2 n⌋
 
@@ -147,6 +150,7 @@ class Scanner(private val ctx: Context) {
 
     /** 반환: 바뀐 장 수(새로 넣은 장 + 갤러리에서 지워진 장). onProgress(읽은 장, 전체)는 100장마다 */
     fun scan(onProgress: (Int, Int) -> Unit = { _, _ -> }): Int = synchronized(lock) {
+        if (Wipe.isActive()) return 0 // 분석 결과를 지우는 중(#42): 끝나면 지우기가 스캔을 다시 건다
         try { phase = "읽기"; done = 0; total = 0; scanLocked(onProgress) } finally { phase = null }
     }
 
@@ -171,6 +175,7 @@ class Scanner(private val ctx: Context) {
         try { cursor.use { c ->
             total = c.count
             while (c.moveToNext()) {
+                if (Wipe.isActive()) break // 지우기가 기다린다. 다 못 본 채라 아래에서 지운 사진을 고르지 않고 끝낸다
                 val id = c.getLong(0)
                 seen.add(id)
                 done = seen.size
@@ -202,6 +207,8 @@ class Scanner(private val ctx: Context) {
             }
         }; w.setTransactionSuccessful() } finally { w.endTransaction() }
         onProgress(done, total)
+        // 갤러리를 끝까지 못 봤으면(지우기 #42) '안 보인 사진 = 지운 사진'이 아니다 — 아무것도 지우지 않고 끝낸다
+        if (Wipe.isActive()) { Log.i("PhotoTracer", "스캔 멈춤: 분석 결과 지우는 중"); return added }
         phase = "구간"
         val gone = known - seen
         if (gone.isNotEmpty()) {

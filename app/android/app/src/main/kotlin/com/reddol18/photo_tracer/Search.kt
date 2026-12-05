@@ -59,6 +59,9 @@ class Search(private val ctx: Context) {
         private val JOSA = listOf("이랑", "이하고", "이와", "이가", "이는", "이를", "이의", "이도", "이만", "에게", "한테", "하고",
             "랑", "와", "과", "의", "은", "는", "이", "가", "을", "를", "도", "만").sortedByDescending { it.length }
         private val FILLER = setOf("사진", "사진들", "같이", "함께", "나온", "있는", "찍은")
+
+        /** 분석 결과를 지운 뒤(#42): 메모리에 올린 장면 벡터를 버린다(다음 검색이 DB에서 다시 읽는다). 모델·사전은 그대로 */
+        fun forget() { bank = null; bankKey = "" }
     }
 
     private fun common(): FloatArray = common ?: ctx.assets.open("search/common.bin").use { s ->

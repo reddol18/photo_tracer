@@ -105,6 +105,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             link('정리 상태', sub: st.ready ? '${(st.progress * 100).floor()}% · ${etaText(st)}' : null, onTap: () => go(const NightPage())),
             link('권한과 배터리 설정', sub: st.permission && st.batteryOk ? '모두 허용됨' : '확인이 필요해요', onTap: () => go(const PermissionsPage())),
+            link('분석 결과 지우기', sub: '처음부터 다시 정리해요. 원본 사진은 그대로예요', color: cs.error, onTap: () => wipeAnalysis(context)),
           ]);
         },
       ),
@@ -143,6 +144,112 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
+/// 분석 결과 지우기(#42): 묻고 → 지우는 중 표시 → 끝나면 알림. 실패면 이유를 보인다.
+/// Kotlin(Wipe.kt)이 정리를 멈추고 분석 테이블·캐시를 비운 뒤 갤러리를 다시 읽는다. 원본 사진과 앱 설정·정리 기록은 남는다
+Future<void> wipeAnalysis(BuildContext context) async {
+  final ok = await showDialog<bool>(context: context, builder: (_) => const WipeDialog());
+  if (ok != true || !context.mounted) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final nav = Navigator.of(context);
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => const PopScope(
+      canPop: false,
+      child: AlertDialog(
+        content: Row(children: [
+          SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 3)),
+          SizedBox(width: 16),
+          Expanded(child: Text('지우는 중이에요…\n정리가 돌고 있으면 멈출 때까지 기다려요.')),
+        ]),
+      ),
+    ),
+  );
+  String? why;
+  try {
+    final r = await channel.invokeMethod('wipeAnalysis');
+    final m = r is Map ? r : const {};
+    if (m['ok'] != true) why = '${m['why'] ?? '알 수 없는 이유'}';
+  } on PlatformException catch (e) {
+    why = e.message ?? e.code;
+  } catch (e) {
+    why = '$e';
+  }
+  nav.pop(); // 지우는 중 표시
+  if (why == null) {
+    // 인물·순간이 모두 비었다: 떠 있는 화면들이 다시 읽게 알리고, 합친 인물 대응도 버린다
+    mergedPeople.clear();
+    peopleVersion.value++;
+    segmentsVersion.value++;
+    Status.i.refresh();
+  }
+  messenger?.showSnackBar(SnackBar(
+    content: Text(why == null ? '분석 결과를 지웠어요. 갤러리를 다시 읽고, 충전 중일 때 다시 정리해요.' : '지우지 못했어요. $why'),
+  ));
+}
+
+/// 분석 결과 지우기 확인. 실수로 누르지 않게 '지우기'는 몇 초 뒤에 눌린다
+class WipeDialog extends StatefulWidget {
+  const WipeDialog({super.key});
+
+  /// '지우기'가 눌리기까지 기다리는 초
+  static const wait = 3;
+
+  @override
+  State<WipeDialog> createState() => _WipeDialogState();
+}
+
+class _WipeDialogState extends State<WipeDialog> {
+  int left = WipeDialog.wait;
+  Timer? timer;
+
+  @override
+  void initState() {
+    super.initState();
+    timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return;
+      setState(() => left--);
+      if (left <= 0) t.cancel();
+    });
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    Widget item(String t) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('·  '),
+            Expanded(child: Text(t, style: const TextStyle(height: 1.4))),
+          ]),
+        );
+    return AlertDialog(
+      title: const Text('분석 결과를 지울까요?'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          item('지워지는 것: 얼굴·장면 분석, 인물 이름·관계·나이 정보, 인물 묶기 수정'),
+          item('원본 사진은 그대로예요. 앱 설정과 정리 기록도 남아요.'),
+          item('충전 중인 밤에 처음부터 다시 정리해요. 사진이 많으면 며칠 밤 걸릴 수 있어요.'),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: cs.error, foregroundColor: cs.onError, minimumSize: const Size(0, 40)),
+          onPressed: left > 0 ? null : () => Navigator.pop(context, true),
+          child: Text(left > 0 ? '지우기 ($left)' : '지우기'),
+        ),
+      ],
+    );
+  }
+}
+
 /// 개인정보 처리방침 (앱 안 요약). 출시 전 웹 주소에 같은 내용을 올린다
 class PrivacyPage extends StatelessWidget {
   const PrivacyPage({super.key});
@@ -150,10 +257,10 @@ class PrivacyPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const items = [
-      ('모으는 정보', '없어요. 이 앱은 사진, 얼굴, 검색어를 어디에도 보내지 않아요. 가입이나 로그인도 없어요.'),
+      ('모으는 정보', '없어요. 이 앱은 사진, 얼굴, 검색어를 어디에도 보내지 않아요. 인터넷 권한도 없어요. 가입이나 로그인도 없어요.'),
       ('폰 안에서 하는 일', '갤러리 사진을 읽어 찍은 날짜를 정리하고, 얼굴과 장면을 분석해 폰 안 저장소에 둬요. 원본 사진은 바꾸거나 지우지 않아요.'),
       ('권한', '사진 보기: 사진을 정리하려고. 알림: 정리하는 동안 진행 상황을 보여 주려고. 배터리 제한 해제: 충전 중에 정리가 멈추지 않게.'),
-      ('지우기', '앱을 지우면 분석한 내용도 모두 함께 지워져요.'),
+      ('지우기', '앱을 지우면 분석한 내용도 모두 함께 지워져요. 앱을 두고 분석한 내용만 지우려면 설정의 \'분석 결과 지우기\'를 눌러요.'),
     ];
     return Scaffold(
       appBar: AppBar(title: const Text('개인정보 처리방침')),
@@ -227,6 +334,14 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         '끝: $stop · ${r['note'] ?? ''}';
   }
 
+  /// 분석 결과를 지운 기록(#42, mode 'wipe'): 처리량 줄이 아니라 한 줄로
+  Widget wipeTile(Map<String, dynamic> r) => ListTile(
+        leading: const Icon(Icons.delete_sweep_outlined),
+        title: Text('${fmtDate(r['start'] as int, time: true)} · ${r['note'] ?? '분석 결과 지움'}'),
+        subtitle: Text('사진 ${fmtInt(r['photos'] as num? ?? 0)}장 · 얼굴 ${fmtInt(r['faces'] as num? ?? 0)}개 · '
+            '장면 ${fmtInt(r['vectors'] as num? ?? 0)}장 분석을 지웠어요'),
+      );
+
   Widget fakeTile(int kind, String title, String sub) => ListTile(
         leading: Icon(kind == 1 ? Icons.screenshot_outlined : Icons.auto_awesome_outlined),
         title: Text('$title ${fmtInt(fakes[kind - 1])}장'),
@@ -281,7 +396,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Card(
-                  child: ListTile(
+                  child: r['mode'] == 'wipe' ? wipeTile(r) : ListTile(
                     title: Text('${fmtDate(r['start'] as int, time: true)} → '
                         '${r['end'] != null ? fmtDate(r['end'] as int, time: true) : '?'} · ${r['mode'] == 'night' ? '자동' : '직접'}'),
                     subtitle: Text(line(r)),
